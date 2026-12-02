@@ -3,6 +3,7 @@
  * Zod schemas for chat message input validation
  */
 import { z } from "zod";
+import { MAX_CHAT_INPUT_LENGTH } from "./chat-limits.js";
 
 /**
  * Request field for the visitor's page URL (ADR-0020). A missing, oversized or
@@ -41,7 +42,10 @@ export const sendMessageSchema = z.object({
   chatInput: z
     .string()
     .min(1, "Message cannot be empty")
-    .max(4000, "Message must be at most 4000 characters"),
+    .max(
+      MAX_CHAT_INPUT_LENGTH,
+      `Message must be at most ${MAX_CHAT_INPUT_LENGTH} characters`,
+    ),
   agentId: z
     .string()
     .min(1, "Agent ID is required")

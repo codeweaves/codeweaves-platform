@@ -60,6 +60,10 @@ import {
 import { BotMessageText } from "./BotMessageText";
 import { FallbackImage } from "./FallbackImage";
 import type { AgentConfig } from "../types";
+import { MAX_CHAT_INPUT_LENGTH } from "@repo/validation/chat-limits";
+
+/** Show the character count once a message is this close to the limit. */
+const COUNTER_FROM = Math.floor(MAX_CHAT_INPUT_LENGTH * 0.9);
 
 export interface ChatWidgetSurfaceProps {
   agentId: string;
@@ -263,6 +267,10 @@ export function ChatWidgetSurface({
   position,
 }: ChatWidgetSurfaceProps) {
   const [inputValue, setInputValue] = useState("");
+  // Counted on the trimmed text, which is what gets sent. A long paste is kept
+  // whole (no maxLength cut) so the visitor can see and shorten it.
+  const inputLength = inputValue.trim().length;
+  const overLimit = inputLength > MAX_CHAT_INPUT_LENGTH;
   const [isInputFocused, setIsInputFocused] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -669,7 +677,7 @@ export function ChatWidgetSurface({
 
   const handleSend = useCallback(() => {
     const text = inputValue.trim();
-    if (!text) return;
+    if (!text || text.length > MAX_CHAT_INPUT_LENGTH) return;
     sendMessage(text);
     setInputValue("");
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -1393,6 +1401,31 @@ export function ChatWidgetSurface({
           </div>
         )}
 
+        {/* Message length: a grey count near the limit, the red error strip
+            (same look as the chat error above) once it is over. Send is
+            disabled while over, and the text is kept so it can be shortened. */}
+        {inputLength >= COUNTER_FROM && (
+          <div
+            id="cw-input-limit"
+            role={overLimit ? "alert" : undefined}
+            aria-live={overLimit ? undefined : "polite"}
+            class={`cw-input-limit flex items-center gap-2 border-t px-4 py-2 ${
+              overLimit
+                ? "border-red-100 bg-red-50"
+                : "border-gray-100 bg-gray-50"
+            }`}
+          >
+            <p
+              class="cw-input-limit-text flex-1 text-xs"
+              style={{ color: overLimit ? "#991b1b" : "#4b5563" }}
+            >
+              {overLimit
+                ? `Message is too long: ${inputLength.toLocaleString("en-IN")} of ${MAX_CHAT_INPUT_LENGTH.toLocaleString("en-IN")} characters. Please shorten it to send.`
+                : `${inputLength.toLocaleString("en-IN")} of ${MAX_CHAT_INPUT_LENGTH.toLocaleString("en-IN")} characters`}
+            </p>
+          </div>
+        )}
+
         {/* Input area */}
         <div
           class="cw-input-area border-t border-gray-200 p-3"
@@ -1529,8 +1562,12 @@ export function ChatWidgetSurface({
                               "Type your message...",
                             )
                       }
-                      // The server rejects longer messages (sendMessageSchema).
-                      maxLength={4000}
+                      aria-invalid={overLimit || undefined}
+                      aria-describedby={
+                        inputLength >= COUNTER_FROM
+                          ? "cw-input-limit"
+                          : undefined
+                      }
                       disabled={
                         loading || streaming || rateLimited || isVoiceActive
                       }
@@ -1612,6 +1649,7 @@ export function ChatWidgetSurface({
                           onClick={handleSend}
                           disabled={
                             !inputValue.trim() ||
+                            overLimit ||
                             loading ||
                             streaming ||
                             rateLimited ||
@@ -1628,6 +1666,7 @@ export function ChatWidgetSurface({
                             color: str(sendBtn, "iconColor", "#ffffff"),
                             opacity:
                               !inputValue.trim() ||
+                              overLimit ||
                               loading ||
                               streaming ||
                               rateLimited ||
