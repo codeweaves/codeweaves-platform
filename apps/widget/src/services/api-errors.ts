@@ -19,7 +19,7 @@ export class WidgetApiError extends Error {
     cause?: unknown;
   }) {
     super(opts.userMessage);
-    this.name = 'WidgetApiError';
+    this.name = "WidgetApiError";
     this.status = opts.status;
     this.userMessage = opts.userMessage;
     this.retryable = opts.retryable;
@@ -29,13 +29,15 @@ export class WidgetApiError extends Error {
 }
 
 /** Map an HTTP response to a WidgetApiError (for non-OK responses). */
-export async function mapResponseError(response: Response): Promise<WidgetApiError> {
+export async function mapResponseError(
+  response: Response,
+): Promise<WidgetApiError> {
   const status = response.status;
 
   if (status === 404) {
     return new WidgetApiError({
       status,
-      userMessage: 'The requested resource was not found. Please try again.',
+      userMessage: "The requested resource was not found. Please try again.",
       retryable: false,
     });
   }
@@ -43,18 +45,19 @@ export async function mapResponseError(response: Response): Promise<WidgetApiErr
   if (status === 410) {
     return new WidgetApiError({
       status,
-      userMessage: 'Your session has expired. A new session will be started.',
+      userMessage: "Your session has expired. A new session will be started.",
       retryable: true,
     });
   }
 
   if (status === 429) {
-    let userMessage = 'Too many requests. Please wait a moment.';
+    let userMessage = "Too many requests. Please wait a moment.";
     let retryAfterSeconds: number | undefined;
     try {
       const body = await response.json();
       if (body.message) userMessage = body.message;
-      if (typeof body.retryAfterSeconds === 'number') retryAfterSeconds = body.retryAfterSeconds;
+      if (typeof body.retryAfterSeconds === "number")
+        retryAfterSeconds = body.retryAfterSeconds;
     } catch {
       // use defaults
     }
@@ -69,15 +72,30 @@ export async function mapResponseError(response: Response): Promise<WidgetApiErr
   if (status >= 500) {
     return new WidgetApiError({
       status,
-      userMessage: 'Something went wrong. Please try again.',
+      userMessage: "Something went wrong. Please try again.",
       retryable: true,
     });
+  }
+
+  // A rejected message (400): show the API's own field message, such as
+  // "Message must be at most 4000 characters", not a generic failure.
+  if (status === 400) {
+    let userMessage = "Something went wrong. Please try again.";
+    try {
+      const body = await response.json();
+      const fieldMessage = body?.errors?.[0]?.message;
+      if (typeof fieldMessage === "string" && fieldMessage)
+        userMessage = fieldMessage;
+    } catch {
+      // use the default
+    }
+    return new WidgetApiError({ status, userMessage, retryable: false });
   }
 
   // Other 4xx
   return new WidgetApiError({
     status,
-    userMessage: 'Something went wrong. Please try again.',
+    userMessage: "Something went wrong. Please try again.",
     retryable: false,
   });
 }
@@ -86,7 +104,7 @@ export async function mapResponseError(response: Response): Promise<WidgetApiErr
 export function networkError(cause: unknown): WidgetApiError {
   return new WidgetApiError({
     status: 0,
-    userMessage: 'Unable to connect. Please check your internet connection.',
+    userMessage: "Unable to connect. Please check your internet connection.",
     retryable: true,
     cause,
   });
@@ -96,7 +114,7 @@ export function networkError(cause: unknown): WidgetApiError {
 export function timeoutError(): WidgetApiError {
   return new WidgetApiError({
     status: 0,
-    userMessage: 'Request timed out. Please try again.',
+    userMessage: "Request timed out. Please try again.",
     retryable: false,
   });
 }

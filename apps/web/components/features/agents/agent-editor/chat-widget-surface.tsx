@@ -23,7 +23,11 @@ import {
   LogOut,
   ExternalLink,
 } from "lucide-react";
+import { MAX_CHAT_INPUT_LENGTH } from "@repo/validation/chat-limits";
 import type { PreviewFormData } from "./agent-editor-context";
+
+/** Show the character count once a message is this close to the limit. */
+const COUNTER_FROM = Math.floor(MAX_CHAT_INPUT_LENGTH * 0.9);
 
 export type ChatWidgetMessage = {
   id: string;
@@ -90,6 +94,9 @@ export function ChatWidgetSurface({
   typingIndicator,
 }: ChatWidgetSurfaceProps) {
   const [inputValue, setInputValue] = useState("");
+  // Mirrors the widget: a grey count near the limit, a red strip over it.
+  const inputLength = inputValue.trim().length;
+  const overLimit = inputLength > MAX_CHAT_INPUT_LENGTH;
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [previewVoiceState, setPreviewVoiceState] = useState<
     "idle" | "listening" | "processing" | "playing"
@@ -122,7 +129,7 @@ export function ChatWidgetSurface({
   };
 
   const handleSend = () => {
-    if (!inputValue.trim()) return;
+    if (!inputValue.trim() || overLimit) return;
     onSendMessage(inputValue.trim());
     setInputValue("");
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -749,6 +756,26 @@ export function ChatWidgetSurface({
             <div ref={bottomRef} aria-hidden="true" />
           </div>
 
+          {inputLength >= COUNTER_FROM && (
+            <div
+              role={overLimit ? "alert" : undefined}
+              className={`cw-input-limit flex items-center gap-2 border-t px-4 py-2 ${
+                overLimit
+                  ? "border-red-100 bg-red-50"
+                  : "border-gray-100 bg-gray-50"
+              }`}
+            >
+              <p
+                className="cw-input-limit-text flex-1 text-xs"
+                style={{ color: overLimit ? "#991b1b" : "#4b5563" }}
+              >
+                {overLimit
+                  ? `Message is too long: ${inputLength.toLocaleString("en-IN")} of ${MAX_CHAT_INPUT_LENGTH.toLocaleString("en-IN")} characters. Please shorten it to send.`
+                  : `${inputLength.toLocaleString("en-IN")} of ${MAX_CHAT_INPUT_LENGTH.toLocaleString("en-IN")} characters`}
+              </p>
+            </div>
+          )}
+
           {/* Input area */}
           <div
             className="cw-input-area border-t border-gray-200 p-3"
@@ -957,13 +984,14 @@ export function ChatWidgetSurface({
                           )}
                           <button
                             onClick={handleSend}
-                            disabled={!inputValue.trim()}
+                            disabled={!inputValue.trim() || overLimit}
                             aria-label="Send message"
                             className="cw-send-btn flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-0 p-0 transition-opacity"
                             style={{
                               backgroundColor: formData.sendButtonBg,
                               color: formData.sendButtonIconColor || "#FFFFFF",
-                              opacity: !inputValue.trim() ? 0.4 : 1,
+                              opacity:
+                                !inputValue.trim() || overLimit ? 0.4 : 1,
                             }}
                           >
                             <ArrowUp className="h-4 w-4" />
