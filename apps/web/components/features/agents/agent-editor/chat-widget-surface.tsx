@@ -573,7 +573,7 @@ export function ChatWidgetSurface({
                     )}
                     <div className="cw-message-content max-w-[80%]">
                       <div
-                        className="cw-message-bubble px-3.5 py-2"
+                        className="cw-message-bubble px-3.5 py-2 wrap-anywhere"
                         style={{
                           ...getMessageStyle(isUser),
                           borderRadius: getBubbleRadius(

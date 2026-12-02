@@ -1162,7 +1162,9 @@ export function ChatWidgetSurface({
                       class={`cw-message-content flex max-w-[80%] flex-col ${isUser ? "items-end" : "items-start"}`}
                     >
                       <div
-                        class="cw-message-bubble px-3.5 py-2"
+                        // wrap-anywhere: a long unbroken string (Base64, a URL)
+                        // must wrap inside the bubble, not run past its edge.
+                        class="cw-message-bubble px-3.5 py-2 wrap-anywhere"
                         style={{
                           backgroundColor: isUser
                             ? str(userMessage, "backgroundColor", "#3b82f6")
