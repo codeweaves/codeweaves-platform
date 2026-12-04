@@ -637,8 +637,9 @@ export function ChatWidgetSurface({
                             inputRef.current?.focus(),
                           );
                         }}
-                        className="cw-starter-btn cursor-pointer border border-gray-200 bg-white px-3 py-2 shadow-sm transition-colors hover:bg-gray-50"
+                        className="cw-starter-btn cursor-pointer px-3 py-2"
                         style={{
+                          ...getMessageStyle(false),
                           borderRadius: `${formData.systemMessageBorderRadius || 14}px`,
                           fontSize: "1em",
                         }}
