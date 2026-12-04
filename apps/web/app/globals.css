@@ -257,6 +257,47 @@
     color-mix(in srgb, currentColor 14%, transparent);
 }
 
+/* Typing indicator in the preview. Mirrors the widget's .cw-typing-bubble:
+   colours come inline from the bot bubble, the dots follow the text colour. */
+.cw-typing-bubble {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 18px 16px;
+}
+.cw-typing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+  animation: cw-typing-wave 1.4s ease-in-out infinite;
+}
+.cw-typing-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.cw-typing-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes cw-typing-wave {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 0.9;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cw-typing-dot {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
 /* Chat input textarea — scrollbar completely hidden; content still scrolls via wheel/keyboard */
 textarea.cw-input {
   scrollbar-width: none;
