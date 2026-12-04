@@ -13,7 +13,7 @@ A teammate signs in with email and password and lands on the overview. It shows 
 
 ## How to get to it (user POV)
 
-- Open `http://localhost:3000/sign-in` and fill in `Email` and `Password`.
+- Open `http://localhost:8237/sign-in` and fill in `Email` and `Password`.
 - After sign-in, choose `Dashboard` in the sidebar.
 
 ## Driving it with cw-verify
@@ -26,8 +26,8 @@ Preconditions:
 - **Overview loaded.** Run `cw-verify browser wait --role heading --name "Welcome back, Verify"`. The heading appears.
 - **Agents.** Run `cw-verify browser text --text "Verify Chat Bot"`. Expect at least one match. The "Your agents" cards list "Verify Chat Bot" and "Verify Voice Bot" as Live.
 - **Range switch.** Run `cw-verify browser click --role button --name "7D"`. The KPI values refresh for 7 days.
-- **No errors.** Run `cw-verify browser events --type pageerror` (expect a count of 0), and check `--type response` for no 4xx or 5xx from `:3001`.
-- **View per role.** For each role, run `dashboard login --as <role>`, `browser goto http://localhost:3000/dashboard`, wait for `heading "Your agents"`, then `browser settle --quiet 1500` and snapshot. Count the `/analytics/` calls in `browser events --type response --since <ISO before goto>`:
+- **No errors.** Run `cw-verify browser events --type pageerror` (expect a count of 0), and check `--type response` for no 4xx or 5xx from `:8238`.
+- **View per role.** For each role, run `dashboard login --as <role>`, `browser goto http://localhost:8237/dashboard`, wait for `heading "Your agents"`, then `browser settle --quiet 1500` and snapshot. Count the `/analytics/` calls in `browser events --type response --since <ISO before goto>`:
 
   | Role         | `/analytics/` calls | KPI row | Handover health | Agent counts | `Analytics` link | `New agent` |
   | ------------ | ------------------- | ------- | --------------- | ------------ | ---------------- | ----------- |

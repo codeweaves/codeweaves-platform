@@ -23,7 +23,7 @@ Preconditions:
 - Baseline from the index. The `chat` agent has human takeover and the button on. Use `teammate` (org.inbox_agent) or `owner`.
 - The visitor side is in [multi-surface-journeys.md](./multi-surface-journeys.md). Run both tabs together.
 
-- **Empty.** Run `dashboard login --as teammate --page teammate`, then `browser goto --page teammate http://localhost:3000/dashboard/inbox`. The page shows buttons `Needs you` and `Handling`, and the text "All clear". `browser events --type websocket` shows an open socket to `ws://localhost:3001/socket.io/`.
+- **Empty.** Run `dashboard login --as teammate --page teammate`, then `browser goto --page teammate http://localhost:8237/dashboard/inbox`. The page shows buttons `Needs you` and `Handling`, and the text "All clear". `browser events --type websocket` shows an open socket to `ws://localhost:8238/socket.io/`.
 - **Live request.** After the visitor presses `Talk to a human`, run `browser wait --page teammate --text "Wants human"` with no reload. The snapshot shows `link "Inbox 1"`, `button "Needs you 1"`, and a row containing "Visitor asked for a human".
 - **Take over.**
   1. `browser click --page teammate --text "Visitor asked for a human"`, then wait for the banner "This visitor asked for a human".

@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive the local Klivo stack (Klivo dashboard at localhost:3000, embeddable chat widget, NestJS API) the way a user does and capture proof. Use after any change to apps/web, apps/widget or a user-facing apps/api route, before saying a UI or chat change works, and when asked to verify, reproduce, or show a feature running.
+description: Drive the local Klivo stack (Klivo dashboard at localhost:8237, embeddable chat widget, NestJS API) the way a user does and capture proof. Use after any change to apps/web, apps/widget or a user-facing apps/api route, before saying a UI or chat change works, and when asked to verify, reproduce, or show a feature running.
 ---
 
 # Verify Klivo
@@ -27,17 +27,18 @@ Do this once per machine. The skill comes with the repo, and the rest is local.
 ## Launch
 
 ```bash
-cw-verify stack up          # Docker Postgres+Redis, API :3001, web :3000, widget :5173, host page :5180
+cw-verify stack up          # Docker Postgres+Redis, API :8238, web :8237, widget :8239, host page :8240
 cw-verify stack up --prod   # instead: builds web + widget, runs next start, host page serves the built bundle
 cw-verify seed              # once per database, and after any mutation
-cw-verify browser open      # Chrome with CDP on :9333; add --headed to watch
+cw-verify browser open      # Chrome with CDP on :9013; add --headed to watch
 ```
 
 - **Which mode.** Use dev (the default) to drive features while code changes; it hot-reloads. Use `--prod` for performance numbers; the builds take about 3 minutes. The mode is recorded in `.verify/mode.json`. Stop one mode with `stack down` before starting the other.
 
 - **Ready signal.** `stack up` returns only after each service answers HTTP 200. A cold start takes about 2 minutes, a warm start about 20 s. Services start without a shell, because on Windows a detached shell drops their logs. Logs are in `.verify/logs/*.log`.
 - **Refusals.** `stack up` refuses when the database the API would use (an exported `DATABASE_URL` wins over `apps/api/.env`) is not `localhost:5433`. It pins that URL into the API process. It also refuses a port served by a process this run did not start, unless you pass `--reuse`.
-- **One run per machine.** Two instances cannot run side by side: the ports (3000, 3001, 5173, 5180, 9333), the Docker database and the Chrome profile are fixed. A second agent must wait, or drive the running instance through the same `.verify/` state. Never start a second stack.
+- **Own ports.** The stack uses uncommon ports (8237 to 8240, CDP 9013), so another project's server on 3000, 3001 or 5173 never blocks it. Stop this repo's own `next dev` first: Next allows one dev server per `apps/web` folder (`.next/dev/lock`), so the verify dashboard exits while yours runs. Each app gets these ports and URLs from env (`PORT`, `CORS_ORIGIN`, `DASHBOARD_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WIDGET_URL`, `VITE_API_BASE_URL`), so the apps' `.env` files never change. The ports live in `scripts/lib/core.mjs`.
+- **One run per machine.** Two instances cannot run side by side: the ports, the Docker database and the Chrome profile are fixed. A second agent must wait, or drive the running instance through the same `.verify/` state. Never start a second stack.
 - **Redis.** The API runs with `REDIS_URL=redis://localhost:6379`, never Upstash.
 - **LLM and voice.** Real providers, at low volume.
 - **Voice fixture.** Add `.verify/fixtures/voice.wav` before `browser open` for voice recipes. Chrome reads it at launch and plays it once as the microphone.
@@ -63,7 +64,7 @@ The API reports `commit: "unknown"` locally, so doctor cannot catch a stale buil
   - `widget consent` accepts the privacy notice.
   - `widget messages` lists messages by role.
   - `widget wait-message --from human --new` waits for a message that was not on screen before.
-- **Dashboard.** `cw-verify dashboard login --as owner|teammate|superadmin`, then `browser goto http://localhost:3000/dashboard/...`.
+- **Dashboard.** `cw-verify dashboard login --as owner|teammate|superadmin`, then `browser goto http://localhost:8237/dashboard/...`.
 - **Generic.**
   - `browser click|fill|wait|text --role <role> --name "<accessible name>"`. Use `--label`, `--text` or `--css` only when no role fits.
   - `browser upload --css "input[type=file]" --file <path>` for file pickers.

@@ -17,7 +17,7 @@ Behavior-level inventory of the Klivo dashboard and the embeddable chat widget. 
   - `teammate`: org.inbox_agent
   - `superadmin`: platform.super_admin
 - `cw-verify dashboard login --as <role>` signs in through the real form and checks the identity.
-- The widget runs on the host page `http://localhost:5180/?agent=<publicId>`.
+- The widget runs on the host page `http://localhost:8240/?agent=<publicId>`.
 - Two-sided flows use named tabs: `--page visitor` for the widget, `--page teammate` for the dashboard.
 
 ## Driving conventions
