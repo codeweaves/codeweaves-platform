@@ -816,23 +816,26 @@ export const componentCSS = `
   max-width: 100%;
   min-width: 0;
   padding: 8px 12px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid rgba(127, 127, 127, 0.3);
+  border-color: color-mix(in srgb, currentColor 22%, transparent);
   border-radius: var(--cw-msg-bot-radius, 14px);
-  background: #ffffff;
-  color: var(--cw-foreground, #1f2937);
+  background: var(--cw-msg-bot-bg, #f3f4f6);
+  color: var(--cw-msg-bot-fg, var(--cw-msg-bot-text, #1f2937));
   font-family: inherit;
   font-size: 12px;
   line-height: 1.4;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  transition: background 150ms ease;
+  transition: box-shadow 150ms ease;
   outline: none;
 }
 
+/* Tint toward the text colour so hover reads on light and dark themes alike. */
 @media (hover: hover) {
   .cw-starter-btn:hover {
-    background: #f9fafb;
-    color: var(--cw-foreground, #1f2937);
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.05),
+      inset 0 0 0 999px color-mix(in srgb, currentColor 8%, transparent);
   }
 }
 
@@ -842,8 +845,7 @@ export const componentCSS = `
 }
 
 .cw-starter-btn:active {
-  background: #f3f4f6;
-  color: var(--cw-foreground, #1f2937);
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .cw-starter-text {

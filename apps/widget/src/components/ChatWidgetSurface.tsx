@@ -1250,8 +1250,14 @@ export function ChatWidgetSurface({
                       sendMessage(s);
                       requestAnimationFrame(() => inputRef.current?.focus());
                     }}
-                    class="cw-starter-btn cursor-pointer border border-gray-200 bg-white px-3 py-2 shadow-sm transition-colors hover:bg-gray-50"
+                    class="cw-starter-btn cursor-pointer px-3 py-2"
                     style={{
+                      backgroundColor: str(
+                        botMessage,
+                        "backgroundColor",
+                        "#f3f4f6",
+                      ),
+                      color: str(botMessage, "textColor", "#1f2937"),
                       borderRadius: `${num(botMessage, "borderRadius", 14)}px`,
                       fontSize: "1em",
                     }}
