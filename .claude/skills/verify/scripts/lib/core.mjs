@@ -20,17 +20,22 @@ export const CREDS_FILE = join(RUN_DIR, 'credentials.json');
 export const EVENTS_FILE = join(LOG_DIR, 'browser-events.jsonl');
 export const VOICE_FIXTURE = join(RUN_DIR, 'fixtures', 'voice.wav');
 
-export const CDP_PORT = 9333;
-export const HOST_PORT = 5180;
+// Uncommon ports, so a verify run never collides with everyday dev servers
+// (3000, 3001, 5173) or another project's.
+export const WEB_PORT = 8237;
+export const API_PORT = 8238;
+export const WIDGET_PORT = 8239;
+export const HOST_PORT = 8240;
+export const CDP_PORT = 9013;
 export const PG_CONTAINER = 'klivo-postgres';
 export const PG_PORT = 5433;
 
 export const URLS = {
-  api: 'http://localhost:3001/api/klivo/v1',
+  api: `http://localhost:${API_PORT}/api/klivo/v1`,
   // Health routes are excluded from the global prefix (apps/api/src/main.ts).
-  apiRoot: 'http://localhost:3001',
-  web: 'http://localhost:3000',
-  widget: 'http://localhost:5173',
+  apiRoot: `http://localhost:${API_PORT}`,
+  web: `http://localhost:${WEB_PORT}`,
+  widget: `http://localhost:${WIDGET_PORT}`,
   host: `http://localhost:${HOST_PORT}`,
   cdp: `http://127.0.0.1:${CDP_PORT}`,
 };

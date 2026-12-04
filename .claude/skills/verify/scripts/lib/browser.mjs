@@ -1,6 +1,6 @@
 // Chrome lifecycle, named tabs, and generic browser actions.
 //
-// One long-lived daemon owns Chrome (CDP on :9333) and records console and
+// One long-lived daemon owns Chrome (CDP on :9013) and records console and
 // network events to JSONL. Every other call attaches, acts and detaches, so
 // steps share one browser, one profile and one signed-in session.
 
@@ -340,7 +340,7 @@ export async function browserAction(cmd, flags, positional) {
   switch (cmd) {
     case 'goto':
       return withPage(name, async (page) => {
-        const url = positional[0] ?? need(flags, 'url', 'browser goto http://localhost:3000/sign-in');
+        const url = positional[0] ?? need(flags, 'url', 'browser goto http://localhost:8237/sign-in');
         const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
         return { url: page.url(), status: res?.status() ?? null, title: await page.title() };
       });
@@ -391,7 +391,7 @@ export async function browserAction(cmd, flags, positional) {
       return withPage(name, (page, context) =>
         trace(page, context, {
           url: flags.url ? String(flags.url) : undefined,
-          path: String(need(flags, 'path', 'browser trace --url http://localhost:3000/dashboard --path .verify/artifacts/perf/dashboard.trace.json')),
+          path: String(need(flags, 'path', 'browser trace --url http://localhost:8237/dashboard --path .verify/artifacts/perf/dashboard.trace.json')),
           seconds: flags.seconds,
         }),
       );

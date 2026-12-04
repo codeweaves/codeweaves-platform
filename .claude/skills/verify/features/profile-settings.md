@@ -18,7 +18,7 @@ Preconditions:
 
 - Baseline from the index. Use the `teammate` user so a failed restore never renames the owner.
 
-- **Open.** Run `cw-verify browser goto http://localhost:3000/dashboard/profile-settings`, then `browser settle`. The snapshot shows `textbox "Name"`, and disabled textboxes `"Email"`, `"Roles"` and `"Organization"`, plus `button "Save Changes" [disabled]` and `button "Reset Password"`.
+- **Open.** Run `cw-verify browser goto http://localhost:8237/dashboard/profile-settings`, then `browser settle`. The snapshot shows `textbox "Name"`, and disabled textboxes `"Email"`, `"Roles"` and `"Organization"`, plus `button "Save Changes" [disabled]` and `button "Reset Password"`.
 - **Save.** Run `browser fill --role textbox --name "Name" --value "Verify Teammate Renamed"`, then `browser click --role button --name "Save Changes"`, then `browser wait --text "Profile updated"`.
 - **Persistence.** Reload with `browser goto` on the same URL and read the field: `browser eval --js "document.querySelector('input[placeholder=\"Enter your name\"]')?.value"`. Cross-check with `cw-verify db query "select name from users where id = '<users.teammate.id from .verify/state.json>'"`.
 - **Restore.** Fill `Verify Teammate` and save again.

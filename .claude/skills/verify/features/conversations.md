@@ -20,7 +20,7 @@ Preconditions:
 - Baseline from the index, signed in with `cw-verify dashboard login`.
 - At least one conversation exists: run [widget-chat.md](./widget-chat.md) first.
 
-- **List.** Run `cw-verify browser goto http://localhost:3000/dashboard/conversations`, then `cw-verify browser wait --text "Verify Chat Bot"`. The row for the widget chat is listed.
+- **List.** Run `cw-verify browser goto http://localhost:8237/dashboard/conversations`, then `cw-verify browser wait --text "Verify Chat Bot"`. The row for the widget chat is listed.
 - **Open.** Click the row: `cw-verify browser click --text "Verify Chat Bot"`, then `cw-verify browser wait --url /dashboard/conversations/`. The transcript page loads.
 - **Transcript.** Run `cw-verify browser text --text "What is two plus two"`. The visitor message from the widget-chat recipe appears, followed by the bot reply.
 - **Proof.** Run `cw-verify browser screenshot --path .verify/artifacts/conversations/transcript.png` and `cw-verify browser snapshot --path .verify/artifacts/conversations/transcript.aria.txt`.

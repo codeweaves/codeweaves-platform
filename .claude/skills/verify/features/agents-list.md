@@ -22,7 +22,7 @@ Preconditions:
 
 - Baseline from the index. Never delete a seeded agent. Create `Verify Temp Agent` first and delete only that.
 
-- **List.** As `owner`, run `browser goto http://localhost:3000/dashboard/agents`, then `browser settle`. The snapshot shows `textbox "Search agents..."`, `button "Status"`, and links for the four seeded Verify agents. There is no `Create New Agent` button for the owner.
+- **List.** As `owner`, run `browser goto http://localhost:8237/dashboard/agents`, then `browser settle`. The snapshot shows `textbox "Search agents..."`, `button "Status"`, and links for the four seeded Verify agents. There is no `Create New Agent` button for the owner.
 - **Search.** Run `browser fill --role textbox --name "Search agents..." --value "Editor"`, then `browser settle --quiet 900`. `browser text --css "tbody tr"` returns one row, "Verify Editor Bot".
 - **Create (superadmin).**
   1. Run `dashboard login --as superadmin`, then `browser click --role button --name "Create New Agent"`, and wait for `--role dialog --name "Create Agent"`.
