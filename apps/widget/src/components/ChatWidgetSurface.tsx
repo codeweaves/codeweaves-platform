@@ -187,6 +187,27 @@ function UserAvatarContent({
   }
 }
 
+function TypingBubble({
+  botMessage,
+}: {
+  botMessage: Record<string, unknown> | undefined;
+}) {
+  return (
+    <div
+      class="cw-typing-bubble"
+      style={{
+        backgroundColor: str(botMessage, "backgroundColor", "#f3f4f6"),
+        color: str(botMessage, "textColor", "#1f2937"),
+        borderRadius: `${num(botMessage, "borderRadius", 14)}px`,
+      }}
+    >
+      <span class="cw-typing-dot" />
+      <span class="cw-typing-dot" />
+      <span class="cw-typing-dot" />
+    </div>
+  );
+}
+
 function formatTimestamp(ts: Date): string {
   const diff = Date.now() - ts.getTime();
   const minutes = Math.floor(diff / 60_000);
@@ -1289,22 +1310,7 @@ export function ChatWidgetSurface({
                   <BotAvatarContent type={str(botAvatar, "type", "robot")} />
                 </div>
               )}
-              <div
-                class="cw-typing-bubble flex items-center space-x-1 bg-white px-3.5 py-2"
-                style={{
-                  borderRadius: `${num(botMessage, "borderRadius", 14)}px`,
-                }}
-              >
-                <div class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400" />
-                <div
-                  class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                  style={{ animationDelay: "0.1s" }}
-                />
-                <div
-                  class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                  style={{ animationDelay: "0.2s" }}
-                />
-              </div>
+              <TypingBubble botMessage={botMessage} />
             </div>
           )}
 
@@ -1331,22 +1337,7 @@ export function ChatWidgetSurface({
                   <HeadphonesIcon class="h-4 w-4" />
                 </div>
               )}
-              <div
-                class="cw-typing-bubble flex items-center space-x-1 bg-white px-3.5 py-2"
-                style={{
-                  borderRadius: `${num(botMessage, "borderRadius", 14)}px`,
-                }}
-              >
-                <div class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400" />
-                <div
-                  class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                  style={{ animationDelay: "0.1s" }}
-                />
-                <div
-                  class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                  style={{ animationDelay: "0.2s" }}
-                />
-              </div>
+              <TypingBubble botMessage={botMessage} />
             </div>
           )}
 

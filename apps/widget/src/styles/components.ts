@@ -479,30 +479,35 @@ export const componentCSS = `
 .cw-typing-bubble {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 8px 16px;
-  background: #ffffff !important;
+  gap: 5px;
+  /* 7px dots + 36px padding = the 43px height of a one-line bot message. */
+  padding: 18px 16px;
+  background: var(--cw-msg-bot-bg, #f3f4f6);
+  color: var(--cw-msg-bot-fg, var(--cw-msg-bot-text, #1f2937));
 }
 
+/* Dots take the bot text colour, so they read on light and dark bubbles.
+   Only transform and opacity animate, which the compositor runs smoothly. */
 .cw-typing-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #6b7280;
-  animation: cw-bounce 1s infinite;
+  background: currentColor;
+  opacity: 0.35;
+  animation: cw-typing-wave 1.4s ease-in-out infinite;
 }
 
 .cw-typing-dot:nth-child(2) {
-  animation-delay: 0.1s;
-}
-
-.cw-typing-dot:nth-child(3) {
   animation-delay: 0.2s;
 }
 
-@keyframes cw-bounce {
-  0%, 60%, 100% { transform: translateY(0); }
-  30% { transform: translateY(-8px); }
+.cw-typing-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes cw-typing-wave {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
+  30% { transform: translateY(-3px); opacity: 0.9; }
 }
 
 @media (prefers-reduced-motion: reduce) {

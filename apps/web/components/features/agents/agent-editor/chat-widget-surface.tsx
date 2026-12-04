@@ -665,20 +665,15 @@ export function ChatWidgetSurface({
                   </div>
                 )}
                 <div
-                  className="cw-typing-bubble flex items-center space-x-1 bg-white px-3.5 py-2"
+                  className="cw-typing-bubble"
                   style={{
+                    ...getMessageStyle(false),
                     borderRadius: `${formData.systemMessageBorderRadius || 14}px`,
                   }}
                 >
-                  <div className="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400" />
-                  <div
-                    className="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                    style={{ animationDelay: "0.1s" }}
-                  />
-                  <div
-                    className="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                    style={{ animationDelay: "0.2s" }}
-                  />
+                  <span className="cw-typing-dot" />
+                  <span className="cw-typing-dot" />
+                  <span className="cw-typing-dot" />
                 </div>
               </div>
             )}
