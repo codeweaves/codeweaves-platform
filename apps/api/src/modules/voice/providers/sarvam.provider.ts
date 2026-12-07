@@ -79,6 +79,9 @@ const SARVAM_DEFAULT_SPEAKER = "priya";
 const SARVAM_STT_MODEL = "saaras:v3";
 const SARVAM_STT_MODE = "transcribe";
 const SARVAM_TTS_MODEL = "bulbul:v3";
+/** Measured handshakes take about 0.9s from a US origin; five times that is
+ *  a stalled connection, not a slow one. */
+const SARVAM_WS_OPEN_TIMEOUT_MS = 5_000;
 
 interface SarvamSTTResponse {
   request_id: string | null;
@@ -973,6 +976,9 @@ export class SarvamProvider implements VoiceProvider {
         clearInterval(pingInterval);
         pingInterval = null;
       }
+      if (!wsOpened) {
+        onOpenError(new Error("Sarvam WebSocket closed before it opened"));
+      }
     });
 
     pingInterval = setInterval(() => {
@@ -986,8 +992,46 @@ export class SarvamProvider implements VoiceProvider {
     }, 20_000);
     pingInterval.unref?.();
 
-    // Wait for the WS to open (or fail fast).
-    await openPromise;
+    // A handshake that never completes must not hold the turn: the caller
+    // falls back to batch HTTP when the open fails.
+    const openTimer = setTimeout(
+      () =>
+        onOpenError(
+          new Error(
+            `Sarvam WebSocket did not open within ${SARVAM_WS_OPEN_TIMEOUT_MS}ms`,
+          ),
+        ),
+      SARVAM_WS_OPEN_TIMEOUT_MS,
+    );
+    try {
+      await openPromise;
+    } catch (error) {
+      if (pingInterval) {
+        clearInterval(pingInterval);
+        pingInterval = null;
+      }
+      ws.close();
+      this.providerLog.log({
+        channel: "VOICE",
+        eventName: "SARVAM_TTS_SESSION_FAILED",
+        direction: "OUTBOUND",
+        provider: PROVIDERS.SARVAM,
+        agentId: config.agentId,
+        sessionId: config.sessionId,
+        requestUrl: url.toString(),
+        requestPayload: {
+          voiceId: config.voiceId || SARVAM_DEFAULT_SPEAKER,
+          language: config.language,
+        },
+        latencyMs: Date.now() - startTime,
+        success: false,
+        errorMessage: error instanceof Error ? error.message : String(error),
+        metadata: { stage: "open", protocol: "websocket-session" },
+      });
+      throw error;
+    } finally {
+      clearTimeout(openTimer);
+    }
 
     const provider = this.name;
     // Capture the provider-scoped logger so the session object's close() (whose

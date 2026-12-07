@@ -101,6 +101,7 @@ describe("VoiceController", () => {
     logSttFailed: jest.fn(),
     logTtsSentenceFailed: jest.fn(),
     logStreamFailed: jest.fn(),
+    logNoSpeech: jest.fn(),
   };
 
   // Mirrors real behaviour: loopback → undefined, real IP → vh_ hash.
@@ -250,7 +251,7 @@ describe("VoiceController", () => {
       return createMockRequest({ accept: "application/x-ndjson" });
     }
 
-    it("should return 406 if the client does not accept application/x-ndjson", async () => {
+    it("refuses a client that does not accept application/x-ndjson before any audio leaves for STT", async () => {
       const audioFile = createMockAudioFile();
       const dto = { agentId: AGENT_ID, sessionId: SESSION_ID };
       const req = createMockRequest(); // no Accept header
@@ -266,16 +267,10 @@ describe("VoiceController", () => {
 
       expect(res.status).toHaveBeenCalledWith(HttpStatus.NOT_ACCEPTABLE);
       expect(result.errorCode).toBe(voiceErrorCodes.PROVIDER_UNAVAILABLE);
-      expect(mockVoiceService.recordSttUsage).toHaveBeenCalledTimes(1);
-      expect(mockVoiceService.recordSttUsage).toHaveBeenCalledWith(
-        mockSttResult,
-        {
-          organizationId: "org-id",
-          agentId: AGENT_ID,
-          chatSessionId: null,
-          channel: "VOICE",
-        },
-      );
+      expect(mockVoiceService.transcribe).not.toHaveBeenCalled();
+      expect(mockVoiceService.recordSttUsage).not.toHaveBeenCalled();
+      expect(mockConsentService.assertConsented).not.toHaveBeenCalled();
+      expect(mockPrismaService.agent.findUniqueOrThrow).not.toHaveBeenCalled();
       expect(mockDirectChatService.stream).not.toHaveBeenCalled();
     });
 
@@ -343,6 +338,63 @@ describe("VoiceController", () => {
 
       expect(res.status).toHaveBeenCalledWith(HttpStatus.TOO_MANY_REQUESTS);
       expect(result.errorCode).toBe(voiceErrorCodes.RATE_LIMITED);
+      expect(mockVoiceService.transcribe).not.toHaveBeenCalled();
+    });
+
+    it("answers a rate-limited turn without reading consent, the agent or the voice config", async () => {
+      mockMessageRateLimitService.checkMessageRateLimit.mockResolvedValueOnce({
+        allowed: false,
+        message: "Slow down",
+        retryAfterSeconds: 30,
+      });
+      const res = createMockResponse();
+
+      const result = (await controller.voiceConversation(
+        createMockAudioFile(),
+        { agentId: AGENT_ID },
+        streamingReq(),
+        res,
+      )) as ErrorResult;
+
+      expect(result.errorCode).toBe(voiceErrorCodes.RATE_LIMITED);
+      expect(mockConsentService.assertConsented).not.toHaveBeenCalled();
+      expect(mockPrismaService.agent.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(mockVoiceService.getVoiceConfig).not.toHaveBeenCalled();
+    });
+
+    it("starts the consent, agent and voice-config reads together, and STT only after all of them", async () => {
+      mockVoiceService.transcribe.mockResolvedValueOnce({
+        ...mockSttResult,
+        transcript: "",
+      });
+      const agentRow = await mockPrismaService.agent.findUniqueOrThrow();
+      const voiceConfig = await mockVoiceService.getVoiceConfig();
+      const answers: Array<() => void> = [];
+      const held = <T>(value: T) =>
+        new Promise<T>((resolve) => answers.push(() => resolve(value)));
+      mockConsentService.assertConsented.mockImplementationOnce(() =>
+        held(null),
+      );
+      mockPrismaService.agent.findUniqueOrThrow.mockImplementationOnce(() =>
+        held(agentRow),
+      );
+      mockVoiceService.getVoiceConfig.mockImplementationOnce(() =>
+        held(voiceConfig),
+      );
+
+      const turn = controller.voiceConversation(
+        createMockAudioFile(),
+        { agentId: AGENT_ID, sessionId: SESSION_ID },
+        streamingReq(),
+        createMockResponse(),
+      );
+      await new Promise((r) => setImmediate(r));
+
+      expect(answers).toHaveLength(3);
+      expect(mockVoiceService.transcribe).not.toHaveBeenCalled();
+      answers.forEach((answer) => answer());
+      await turn;
+      expect(mockVoiceService.transcribe).toHaveBeenCalled();
     });
 
     it("refuses a first voice turn without consent BEFORE the audio reaches STT", async () => {
@@ -399,7 +451,11 @@ describe("VoiceController", () => {
       });
 
       const audioFile = createMockAudioFile();
-      const dto = { agentId: AGENT_ID, sessionId: SESSION_ID };
+      const dto = {
+        agentId: AGENT_ID,
+        sessionId: SESSION_ID,
+        durationMs: 4000,
+      };
       const res = createMockResponse();
 
       const result = (await controller.voiceConversation(
@@ -411,6 +467,17 @@ describe("VoiceController", () => {
 
       expect(res.status).toHaveBeenCalledWith(HttpStatus.UNPROCESSABLE_ENTITY);
       expect(result.errorCode).toBe(voiceErrorCodes.NO_SPEECH_DETECTED);
+      expect(mockVoiceEventLogger.logNoSpeech).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: AGENT_ID,
+          sessionId: SESSION_ID,
+          provider: mockSttResult.provider,
+          detectedLanguage: mockSttResult.detectedLanguage,
+          languageConfidence: mockSttResult.confidence,
+          audioBytes: audioFile.buffer.length,
+          durationMs: 4000,
+        }),
+      );
       // An empty transcript was still a billed STT call.
       expect(mockVoiceService.recordSttUsage).toHaveBeenCalledTimes(1);
       expect(mockVoiceService.recordSttUsage.mock.calls[0][1]).toEqual(
@@ -836,7 +903,7 @@ describe("VoiceController", () => {
 
       const audioFile = createMockAudioFile();
       const dto = { agentId: AGENT_ID };
-      const req = createMockRequest();
+      const req = createMockRequest({ accept: "application/x-ndjson" });
       const res = createMockResponse();
 
       const result = (await controller.voiceConversation(
@@ -859,7 +926,7 @@ describe("VoiceController", () => {
 
       const audioFile = createMockAudioFile();
       const dto = { agentId: AGENT_ID };
-      const req = createMockRequest();
+      const req = createMockRequest({ accept: "application/x-ndjson" });
       const res = createMockResponse();
 
       const result = (await controller.voiceConversation(
@@ -885,7 +952,7 @@ describe("VoiceController", () => {
 
       const audioFile = createMockAudioFile();
       const dto = { agentId: AGENT_ID };
-      const req = createMockRequest();
+      const req = createMockRequest({ accept: "application/x-ndjson" });
       const res = createMockResponse();
 
       const result = (await controller.voiceConversation(
@@ -907,7 +974,7 @@ describe("VoiceController", () => {
 
       const audioFile = createMockAudioFile();
       const dto = { agentId: AGENT_ID };
-      const req = createMockRequest();
+      const req = createMockRequest({ accept: "application/x-ndjson" });
       const res = createMockResponse();
 
       const result = (await controller.voiceConversation(

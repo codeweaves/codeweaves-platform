@@ -4,52 +4,50 @@
  * abbreviations, numbered lists, ellipsis, and URLs.
  */
 export class SentenceBuffer {
-  private buffer = '';
+  private buffer = "";
 
   private readonly MIN_SENTENCE_LENGTH = 10;
   private readonly MAX_BUFFER_LENGTH = 500;
   private readonly MAX_FORCE_FLUSH_ITERATIONS = 20;
 
-  private static readonly WHITESPACE_CHARS = new Set([
-    ' ',
-    '\n',
-    '\t',
-    '\r',
-  ]);
+  // । and ॥ (danda, double danda) end sentences in Hindi and Marathi replies.
+  private static readonly TERMINATORS = new Set([".", "!", "?", "।", "॥"]);
+
+  private static readonly WHITESPACE_CHARS = new Set([" ", "\n", "\t", "\r"]);
 
   // Common abbreviations that end with a period but are NOT sentence boundaries
   private static readonly ABBREVIATIONS = new Set([
-    'mr',
-    'mrs',
-    'ms',
-    'dr',
-    'prof',
-    'sr',
-    'jr',
-    'vs',
-    'etc',
-    'approx',
-    'dept',
-    'vol',
-    'gen',
-    'gov',
-    'sgt',
-    'cpl',
-    'pvt',
-    'capt',
-    'lt',
-    'col',
-    'maj',
+    "mr",
+    "mrs",
+    "ms",
+    "dr",
+    "prof",
+    "sr",
+    "jr",
+    "vs",
+    "etc",
+    "approx",
+    "dept",
+    "vol",
+    "gen",
+    "gov",
+    "sgt",
+    "cpl",
+    "pvt",
+    "capt",
+    "lt",
+    "col",
+    "maj",
   ]);
 
   // Multi-dot abbreviations — matched as whole tokens
   private static readonly MULTI_DOT_ABBREVIATIONS = [
-    'e.g.',
-    'i.e.',
-    'u.s.',
-    'u.k.',
-    'a.m.',
-    'p.m.',
+    "e.g.",
+    "i.e.",
+    "u.s.",
+    "u.k.",
+    "a.m.",
+    "p.m.",
   ];
 
   addToken(token: string): string[] {
@@ -59,7 +57,7 @@ export class SentenceBuffer {
 
   flush(): string | null {
     const remaining = this.buffer.trim();
-    this.buffer = '';
+    this.buffer = "";
     return remaining.length > 0 ? remaining : null;
   }
 
@@ -137,7 +135,7 @@ export class SentenceBuffer {
    * adjusted to avoid splitting a surrogate pair.
    */
   private findSafeBreakPoint(): number {
-    const lastSpace = this.buffer.lastIndexOf(' ', this.MAX_BUFFER_LENGTH);
+    const lastSpace = this.buffer.lastIndexOf(" ", this.MAX_BUFFER_LENGTH);
     let breakPoint =
       lastSpace > this.MAX_BUFFER_LENGTH / 2
         ? lastSpace
@@ -159,9 +157,9 @@ export class SentenceBuffer {
     const buf = this.buffer;
 
     for (let i = startFrom; i < buf.length; i++) {
-      const char = buf[i];
+      const char = buf.charAt(i);
 
-      if (char !== '.' && char !== '!' && char !== '?') {
+      if (!SentenceBuffer.TERMINATORS.has(char)) {
         continue;
       }
 
@@ -172,22 +170,22 @@ export class SentenceBuffer {
       }
 
       // Skip ellipsis ("..." or "…")
-      if (char === '.' && this.isEllipsis(buf, i)) {
+      if (char === "." && this.isEllipsis(buf, i)) {
         continue;
       }
 
       // Skip URLs
-      if (char === '.' && this.isInsideUrl(buf, i)) {
+      if (char === "." && this.isInsideUrl(buf, i)) {
         continue;
       }
 
       // Skip numbered lists: "1. ", "2. ", etc. (only at line/sentence start)
-      if (char === '.' && this.isNumberedList(buf, i)) {
+      if (char === "." && this.isNumberedList(buf, i)) {
         continue;
       }
 
       // Skip abbreviations: "Dr. ", "Mr. ", etc.
-      if (char === '.' && this.isAbbreviation(buf, i)) {
+      if (char === "." && this.isAbbreviation(buf, i)) {
         continue;
       }
 
@@ -199,21 +197,21 @@ export class SentenceBuffer {
 
   private isEllipsis(buf: string, index: number): boolean {
     // Check for "..." pattern — look behind and ahead for consecutive dots
-    if (index >= 2 && buf[index - 1] === '.' && buf[index - 2] === '.') {
+    if (index >= 2 && buf[index - 1] === "." && buf[index - 2] === ".") {
       return true;
     }
     if (
       index >= 1 &&
-      buf[index - 1] === '.' &&
+      buf[index - 1] === "." &&
       index + 1 < buf.length &&
-      buf[index + 1] === '.'
+      buf[index + 1] === "."
     ) {
       return true;
     }
     if (
       index + 2 < buf.length &&
-      buf[index + 1] === '.' &&
-      buf[index + 2] === '.'
+      buf[index + 1] === "." &&
+      buf[index + 2] === "."
     ) {
       return true;
     }
@@ -230,9 +228,9 @@ export class SentenceBuffer {
 
     const word = buf.slice(wordStart, index + 1).toLowerCase();
     return (
-      word.startsWith('http://') ||
-      word.startsWith('https://') ||
-      word.startsWith('www.')
+      word.startsWith("http://") ||
+      word.startsWith("https://") ||
+      word.startsWith("www.")
     );
   }
 
@@ -241,7 +239,7 @@ export class SentenceBuffer {
     // This avoids false positives on "The price is 5. That is final"
     if (index === 0) return false;
     let j = index - 1;
-    while (j >= 0 && (buf[j] as string) >= '0' && (buf[j] as string) <= '9') {
+    while (j >= 0 && (buf[j] as string) >= "0" && (buf[j] as string) <= "9") {
       j--;
     }
     const digitCount = index - 1 - j;
@@ -250,12 +248,12 @@ export class SentenceBuffer {
     // Only treat as numbered list if the number is at the start of the buffer
     // or preceded by a newline/sentence boundary (not just any space mid-sentence)
     if (j === -1) return true; // start of buffer
-    if (buf[j] === '\n' || buf[j] === '\r') return true; // start of line
+    if (buf[j] === "\n" || buf[j] === "\r") return true; // start of line
 
     // After a sentence boundary (". 1." or "! 1.") — check for space + prior terminator
     if (SentenceBuffer.isWhitespace(buf[j]) && j > 0) {
       const prev = buf[j - 1];
-      if (prev === '.' || prev === '!' || prev === '?') return true;
+      if (prev === "." || prev === "!" || prev === "?") return true;
     }
 
     return false;

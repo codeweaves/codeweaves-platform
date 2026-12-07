@@ -59,12 +59,9 @@ const DEFAULT_VOICE_CONFIG: VoiceConfigDto = {
   // still flows through to providers, so leaving it set ensures consistent behaviour.
   ttsSpeed: 1.0,
   autoDetectLanguage: true,
-  // OFF by default. The batch HTTP path is the docs-proven config (Voice
-  // test 3 in latency-tests.md: 5.6s avg total). WS streaming is opt-in per
-  // agent — Sarvam's WS endpoint doesn't reliably send the completion event,
-  // so we need timeout heuristics that aren't bulletproof yet. Enable per
-  // agent only after testing.
-  ttsStreaming: false,
+  // On by default, matching the schema: the WS path reaches first audio sooner
+  // and falls back to batch HTTP per sentence if the WS fails.
+  ttsStreaming: true,
 };
 
 const PROVIDER_LABEL: Record<TtsProviderEnum, string> = {
@@ -406,17 +403,15 @@ export function VoiceSettings() {
                     onValueChange={(value) => {
                       const provider = value as TtsProviderEnum;
                       // Switching providers invalidates the previously selected voice id
-                      // (each provider has its own catalog of voice ids). We also auto-
-                      // disable ttsStreaming when leaving Sarvam — the streaming toggle
-                      // is Sarvam-only because ElevenLabs' WS endpoint is unreliable
-                      // (1006 mid-stream closes; tracked in the voice service comments).
+                      // (each provider has its own catalog of voice ids). Streaming
+                      // follows the provider: on for Sarvam (the default), off for
+                      // ElevenLabs, whose WS endpoint is unreliable (1006 mid-stream
+                      // closes; tracked in the voice service comments).
                       const patch: Partial<typeof config> = {
                         ttsProvider: provider,
                         ttsVoiceId: undefined,
+                        ttsStreaming: provider === "sarvam",
                       };
-                      if (provider !== "sarvam") {
-                        patch.ttsStreaming = false;
-                      }
                       updateConfig(patch);
                     }}
                   >
@@ -460,7 +455,7 @@ export function VoiceSettings() {
                     <ToggleRow
                       id="ttsStreaming"
                       label="Streaming TTS"
-                      description="Off by default."
+                      description="On by default. Turn off only to debug voice playback."
                       info={
                         <>
                           <p>
@@ -474,7 +469,7 @@ export function VoiceSettings() {
                           </p>
                         </>
                       }
-                      checked={config.ttsStreaming ?? false}
+                      checked={config.ttsStreaming ?? true}
                       onChange={(checked) =>
                         updateConfig({ ttsStreaming: checked })
                       }

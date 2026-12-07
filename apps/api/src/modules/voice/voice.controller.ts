@@ -117,6 +117,22 @@ export class VoiceController {
       res.status(HttpStatus.BAD_REQUEST);
       return audioValidationError;
     }
+    // The reply only streams as NDJSON. Refused here, before any read or any
+    // audio leaves for (billed) speech-to-text.
+    if (!req.headers["accept"]?.includes("application/x-ndjson")) {
+      this.log.warn(
+        "voiceConversation",
+        "client does not accept application/x-ndjson",
+        { publicAgentId: dto.agentId },
+      );
+      res.status(HttpStatus.NOT_ACCEPTABLE);
+      return {
+        error: true,
+        errorCode: voiceErrorCodes.PROVIDER_UNAVAILABLE,
+        message:
+          "Voice conversation requires a streaming-capable client (Accept: application/x-ndjson).",
+      };
+    }
 
     // Resolve publicId → internal UUID (widget sends publicId, not UUID)
     const agent = await this.chatService.resolveAgent(dto.agentId);
@@ -167,17 +183,24 @@ export class VoiceController {
       };
     }
 
-    // Consent gate BEFORE speech-to-text, on every turn. STT sends the
-    // visitor's audio to a third-party provider before the session gate in
-    // ChatService runs, and a client-sent sessionId proves nothing (it can be
-    // stale, expired by a withdrawal, or made up), so no turn is exempt.
-    const blocked = await this.consentBlock(
-      resolvedAgentId,
-      dto.source ?? "WIDGET",
-      visitor,
-      res,
-    );
-    if (blocked) return blocked;
+    // The consent gate and the two reads the turn needs later run
+    // concurrently; the gate is still settled before any audio leaves for
+    // speech-to-text.
+    const [consentRefusal, fullAgent, voiceConfig] = await Promise.all([
+      // Consent gate on every turn: STT sends the visitor's audio to a
+      // third-party provider before the session gate in ChatService runs, and
+      // a client-sent sessionId proves nothing (it can be stale, expired by a
+      // withdrawal, or made up), so no turn is exempt.
+      this.consentRefusal(resolvedAgentId, dto.source ?? "WIDGET", visitor),
+      // ChatService.resolveAgent returns a stripped projection; the
+      // orchestrator needs the full record (systemPrompt, aiConfig).
+      this.prisma.agent.findUniqueOrThrow({ where: { id: resolvedAgentId } }),
+      // Also warms the cache that transcribe() reads the STT routing from.
+      this.voiceConfigOrDefault(resolvedAgentId),
+    ]);
+    if (consentRefusal) {
+      return this.consentRequiredResponse(consentRefusal, res);
+    }
 
     const startTime = Date.now();
 
@@ -249,6 +272,16 @@ export class VoiceController {
           agentId: resolvedAgentId,
           detectedLanguage: sttResult.detectedLanguage,
         });
+        this.voiceLog.logNoSpeech({
+          agentId: resolvedAgentId,
+          sessionId: dto.sessionId,
+          visitorId: visitor.visitorId,
+          provider: sttResult.provider,
+          detectedLanguage: sttResult.detectedLanguage,
+          languageConfidence: sttResult.confidence,
+          audioBytes: audioFile.buffer.length,
+          durationMs: dto.durationMs,
+        });
         res.status(HttpStatus.UNPROCESSABLE_ENTITY);
         return {
           error: true,
@@ -256,49 +289,6 @@ export class VoiceController {
           message:
             "We couldn't make that out. Please try again from a quieter spot.",
         };
-      }
-
-      // Streaming-only path. Clients MUST send Accept: application/x-ndjson.
-      // Every voice consumer uses streaming exclusively.
-      const clientAcceptsNdjson = req.headers["accept"]?.includes(
-        "application/x-ndjson",
-      );
-      if (!clientAcceptsNdjson) {
-        this.log.warn(
-          "voiceConversation",
-          "client does not accept application/x-ndjson",
-          {
-            agentId: resolvedAgentId,
-          },
-        );
-        res.status(HttpStatus.NOT_ACCEPTABLE);
-        return {
-          error: true,
-          errorCode: voiceErrorCodes.PROVIDER_UNAVAILABLE,
-          message:
-            "Voice conversation requires a streaming-capable client (Accept: application/x-ndjson).",
-        };
-      }
-
-      // ChatService.resolveAgent returns a stripped projection; the orchestrator
-      // needs the full record (systemPrompt, aiConfig). Cheap PK lookup.
-      const fullAgent = await this.prisma.agent.findUniqueOrThrow({
-        where: { id: resolvedAgentId },
-      });
-
-      let voiceConfig: VoiceConfigDto;
-      try {
-        voiceConfig = await this.voiceService.getVoiceConfig(resolvedAgentId);
-      } catch (error) {
-        this.log.warn(
-          "voiceConversation",
-          "failed to fetch voice config — defaulting to TTS enabled",
-          {
-            agentId: resolvedAgentId,
-            error: error instanceof Error ? error.message : "unknown",
-          },
-        );
-        voiceConfig = { ttsEnabled: true } as VoiceConfigDto;
       }
 
       // DirectChatService → voice adapter → VoiceService.streamingTTS pipeline.
@@ -1108,6 +1098,16 @@ export class VoiceController {
     visitor: VisitorIdentity,
     res: Response,
   ): Promise<{ error: true; errorCode: string; message: string } | null> {
+    const refusal = await this.consentRefusal(agentId, source, visitor);
+    return refusal ? this.consentRequiredResponse(refusal, res) : null;
+  }
+
+  /** The consent gate's refusal, or null when this visitor may proceed. */
+  private async consentRefusal(
+    agentId: string,
+    source: "DEMO" | "WIDGET" | "WHATSAPP",
+    visitor: VisitorIdentity,
+  ): Promise<ConsentRequiredException | null> {
     try {
       await this.consentService.assertConsented(
         agentId,
@@ -1117,20 +1117,43 @@ export class VoiceController {
       return null;
     } catch (error) {
       if (!(error instanceof ConsentRequiredException)) throw error;
-      res.status(HttpStatus.FORBIDDEN);
-      const body = error.getResponse() as {
-        notice?: unknown;
-        noticeHash?: unknown;
-      };
-      return {
-        error: true,
-        errorCode: CONSENT_REQUIRED_CODE,
-        message: error.message,
-        // The live notice, so the widget can show it (see ConsentRequiredException).
-        ...(body.notice
-          ? { notice: body.notice, noticeHash: body.noticeHash }
-          : {}),
-      };
+      return error;
+    }
+  }
+
+  private consentRequiredResponse(
+    refusal: ConsentRequiredException,
+    res: Response,
+  ): { error: true; errorCode: string; message: string } {
+    res.status(HttpStatus.FORBIDDEN);
+    const body = refusal.getResponse() as {
+      notice?: unknown;
+      noticeHash?: unknown;
+    };
+    return {
+      error: true,
+      errorCode: CONSENT_REQUIRED_CODE,
+      message: refusal.message,
+      // The live notice, so the widget can show it (see ConsentRequiredException).
+      ...(body.notice
+        ? { notice: body.notice, noticeHash: body.noticeHash }
+        : {}),
+    };
+  }
+
+  private async voiceConfigOrDefault(agentId: string): Promise<VoiceConfigDto> {
+    try {
+      return await this.voiceService.getVoiceConfig(agentId);
+    } catch (error) {
+      this.log.warn(
+        "voiceConversation",
+        "failed to fetch voice config — defaulting to TTS enabled",
+        {
+          agentId,
+          error: error instanceof Error ? error.message : "unknown",
+        },
+      );
+      return { ttsEnabled: true } as VoiceConfigDto;
     }
   }
 
