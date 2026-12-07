@@ -1133,6 +1133,10 @@ export class SarvamProvider implements VoiceProvider {
           }
           wsClosed = true;
         }
+        // A sentence still waiting on audio ends now, not when the closing
+        // handshake completes (or never, if Sarvam has stalled).
+        currentDone = true;
+        wakeCurrent();
         emitSummary();
       },
     };

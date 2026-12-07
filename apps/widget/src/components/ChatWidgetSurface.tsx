@@ -36,6 +36,7 @@ import {
   widgetState,
   isLoading,
   isStreaming,
+  replyInFlight,
   isRateLimited,
   error as chatError,
   handoverState,
@@ -301,7 +302,9 @@ export function ChatWidgetSurface({
   const msgs = messagesSignal.value;
   const isTyping = showTyping.value;
   const loading = isLoading.value;
-  const streaming = isStreaming.value;
+  // A voice reply never sets isStreaming, and one a closed window asked for may
+  // still be arriving after a reopen: either way the visitor waits for it.
+  const streaming = isStreaming.value || replyInFlight.value;
   const rateLimited = isRateLimited.value;
 
   // Chat actions
@@ -597,6 +600,7 @@ export function ChatWidgetSurface({
 
   const showVoice = voiceEnabled && voiceIsSupported;
   const isVoiceActive = voiceState !== "idle";
+  const micDisabled = voiceState === "idle" && (loading || streaming);
   const chatErrorMsg = chatError.value;
 
   // WCAG 2.4.3: starting a recording swaps the whole input for the recording
@@ -1592,6 +1596,7 @@ export function ChatWidgetSurface({
                               if (voiceState === "idle") startRecording();
                               else if (voiceState === "playing") stopPlayback();
                             }}
+                            disabled={micDisabled}
                             aria-label={
                               voiceState === "idle"
                                 ? "Start recording"
@@ -1603,6 +1608,7 @@ export function ChatWidgetSurface({
                                 voiceState === "playing"
                                   ? "#F97316"
                                   : undefined,
+                              opacity: micDisabled ? 0.4 : 1,
                             }}
                           >
                             {voiceState === "idle" && (

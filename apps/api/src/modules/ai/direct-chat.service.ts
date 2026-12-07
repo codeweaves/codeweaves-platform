@@ -673,8 +673,9 @@ export class DirectChatService {
    *   - Exactly one 'finish' OR 'error' chunk is yielded (not both)
    *   - No chunks are yielded after 'finish' or 'error'
    *   - Trace is always ended (trace.end() called) before returning
-   *   - Client disconnect (req.abortSignal) bubbles as AbortError; consumer
-   *     should catch and treat as normal termination
+   *   - An aborted req.abortSignal (the caller timed out, or its client
+   *     disconnected) bubbles as AbortError; consumer should catch and treat
+   *     as normal termination
    */
   async *stream(
     req: DirectChatRequest,
@@ -1077,7 +1078,7 @@ export class DirectChatService {
       const errorMsg = err instanceof Error ? err.message : String(err);
 
       if (isAbort) {
-        this.log.warn("stream", "client aborted stream", {
+        this.log.warn("stream", "stream aborted by the caller", {
           agentId: req.agent.id,
           sessionId: req.externalSessionId,
           traceId: trace.traceId,
@@ -1090,8 +1091,8 @@ export class DirectChatService {
         });
       }
 
-      // Abort is not really an error from the orchestration's POV — it's a
-      // user action (client disconnected). We still end the trace but mark
+      // Abort is not really an error from the orchestration's POV: the caller
+      // stopped the turn (its timeout, or its client left). We still end the trace but mark
       // success=false so analytics can distinguish from happy-path.
       trace.error(
         isAbort ? "llm.aborted" : "llm.failed",
@@ -1115,13 +1116,13 @@ export class DirectChatService {
     } finally {
       if (!settled) {
         // The consumer abandoned the generator before it finished or errored —
-        // e.g. the client disconnected and the voice controller broke its loop,
+        // e.g. the voice controller broke its loop on a watchdog,
         // which calls .return() and SKIPS the catch above. Without this the turn
         // fails completely silently (no log, no trace, no completion). Surface
         // it and persist a trace so it's always debuggable.
         this.log.warn(
           "stream",
-          "stream abandoned before completion (client disconnected / consumer stopped)",
+          "stream abandoned before completion (consumer stopped)",
           {
             agentId: req.agent.id,
             sessionId: req.externalSessionId,
@@ -1131,8 +1132,7 @@ export class DirectChatService {
         );
         void trace.end({
           success: false,
-          error:
-            "stream abandoned before completion (client disconnected / consumer stopped)",
+          error: "stream abandoned before completion (consumer stopped)",
           response: finalTextBuffer || undefined,
           model: finalModel ?? undefined,
         });

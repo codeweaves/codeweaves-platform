@@ -127,4 +127,16 @@ describe("SarvamProvider.openSynthesisSession handshake", () => {
 
     await expect(opening).rejects.toThrow(/closed before it opened/);
   });
+
+  it("ends a sentence still waiting on audio when the session closes", async () => {
+    const opening = open();
+    MockSocket.instances[0]!.emit("open");
+    const session = await opening;
+
+    const iterator = session.synthesize("Namaste")[Symbol.asyncIterator]();
+    const pending = iterator.next();
+    await session.close();
+
+    await expect(pending).resolves.toEqual({ done: true, value: undefined });
+  });
 });

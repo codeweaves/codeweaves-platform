@@ -530,6 +530,22 @@ export class VoiceController {
     visitor: VisitorIdentity,
     recordStt: (chatSessionId: string | null) => void,
   ): Promise<void> {
+    // `closed`: the response can no longer be written (the visitor left, or a
+    // watchdog ended it). `stopSpeaking` ends speech synthesis once nobody is
+    // listening; the reply text still finishes and is saved. Set up before the
+    // first await, and checked against a response already gone, so a visitor
+    // who leaves during transcription is noticed too.
+    let closed = false;
+    let visitorLeft = false;
+    const stopSpeaking = new AbortController();
+    const onVisitorGone = () => {
+      if (!closed) visitorLeft = true;
+      closed = true;
+      stopSpeaking.abort();
+    };
+    if (res.destroyed) onVisitorGone();
+    else res.on("close", onVisitorGone);
+
     // Resolve session for message storage
     const session = await this.chatService.resolveOrCreateSession(
       resolvedAgentId,
@@ -638,8 +654,8 @@ export class VoiceController {
       );
     }
 
-    // Client disconnect handling
-    let closed = false;
+    // Stops the LLM. Fires only on a watchdog: a visitor who leaves mid-reply
+    // still gets the whole reply saved.
     const abortController = new AbortController();
 
     // Stream watchdogs.
@@ -677,22 +693,25 @@ export class VoiceController {
     };
     let streamProgressed = false;
     const failStream = (reason: "first-chunk" | "idle" | "total") => {
-      if (closed) return;
       this.log.warn("handleStreamingVoice", "voice stream timed out", {
         agentId: resolvedAgentId,
         sessionId: session.sessionId,
         reason,
         elapsedMs: Date.now() - startTime,
+        clientDisconnected: visitorLeft,
       });
-      const timeoutChunk = {
-        type: "error" as const,
-        errorCode: voiceErrorCodes.PROVIDER_TIMEOUT,
-        message: "Voice stream timeout — response took too long",
-      };
-      res.write(JSON.stringify(timeoutChunk) + "\n");
-      res.end();
-      closed = true;
+      if (!closed) {
+        const timeoutChunk = {
+          type: "error" as const,
+          errorCode: voiceErrorCodes.PROVIDER_TIMEOUT,
+          message: "Voice stream timeout — response took too long",
+        };
+        res.write(JSON.stringify(timeoutChunk) + "\n");
+        res.end();
+        closed = true;
+      }
       abortController.abort();
+      stopSpeaking.abort();
       clearStreamTimers();
     };
     totalTimer = setTimeout(
@@ -700,7 +719,6 @@ export class VoiceController {
       VOICE_STREAM_MAX_TOTAL_MS,
     );
     const armIdleTimeout = () => {
-      if (closed) return;
       if (idleTimer) clearTimeout(idleTimer);
       // Capture the reason at arm time — by the time the timer fires,
       // streamProgressed may have flipped for a LATER re-arm, not this one.
@@ -711,14 +729,6 @@ export class VoiceController {
       idleTimer = setTimeout(() => failStream(reason), windowMs);
     };
     armIdleTimeout();
-
-    // Visitor closed the tab / aborted the fetch — stop synthesising and drop the
-    // watchdogs so nothing is left holding this request's closure.
-    res.on("close", () => {
-      closed = true;
-      abortController.abort();
-      clearStreamTimers();
-    });
 
     // Build the token stream from the LLM. DirectChatService chunks are adapted
     // to TokenStreamChunk so the downstream voice pipeline is unchanged.
@@ -774,10 +784,11 @@ export class VoiceController {
           chatSessionId: session.id,
           channel: "VOICE",
         },
+        stopSpeaking.signal,
       );
 
       for await (const chunk of voiceStream) {
-        if (closed) break;
+        if (abortController.signal.aborted) break;
 
         if (chunk.type === "audio") {
           // Emoji-only chunks carry display text but no audio (stripped from TTS,
@@ -842,14 +853,18 @@ export class VoiceController {
             message: chunk.message,
           });
         }
-        res.write(JSON.stringify(chunk) + "\n");
-        // Progress — the stream is alive, so push the deadline back out. From
-        // here on the tighter mid-stream idle window applies.
+        // Progress: the pipeline is alive, so push the deadline back out. From
+        // here on the tighter mid-stream idle window applies. Counted whether or
+        // not the visitor is still there, so a stall after they left cannot
+        // hold the request open until the total ceiling.
         streamProgressed = true;
         armIdleTimeout();
+        if (closed) continue;
+        res.write(JSON.stringify(chunk) + "\n");
       }
     } catch (error) {
-      if (!closed) {
+      // A watchdog abort was already logged by failStream.
+      if (!abortController.signal.aborted) {
         this.log.error(
           "handleStreamingVoice",
           "streaming voice pipeline failed",
@@ -857,6 +872,7 @@ export class VoiceController {
           {
             agentId: resolvedAgentId,
             sessionId: session.sessionId,
+            clientDisconnected: visitorLeft,
           },
         );
         this.voiceLog.logException({
@@ -872,6 +888,8 @@ export class VoiceController {
           operation: "tts",
           errorType: "streaming_voice_failure",
         });
+      }
+      if (!closed) {
         const errorChunk = {
           type: "error" as const,
           errorCode: voiceErrorCodes.PROVIDER_UNAVAILABLE,
@@ -894,6 +912,7 @@ export class VoiceController {
       }
       if (!closed) {
         res.end();
+        closed = true;
       }
     }
 
@@ -996,7 +1015,7 @@ export class VoiceController {
         {
           agentId: resolvedAgentId,
           sessionId: session.sessionId,
-          clientAborted: closed,
+          clientAborted: visitorLeft,
           totalSentences,
           totalLatencyMs: metadata.totalLatencyMs,
         },
@@ -1005,9 +1024,9 @@ export class VoiceController {
         agentId: resolvedAgentId,
         sessionId: session.sessionId,
         visitorId: visitor.visitorId,
-        clientAborted: closed,
+        clientAborted: visitorLeft,
         latencyMs: metadata.totalLatencyMs,
-        reason: closed ? "client_disconnected" : "empty_reply",
+        reason: abortController.signal.aborted ? "timeout" : "empty_reply",
       });
     } else {
       this.log.info("handleStreamingVoice", "voice reply streamed", {
@@ -1031,6 +1050,8 @@ export class VoiceController {
           model: llmMetadata.model,
           totalSentences,
           replyChars: fullText.length,
+          // The reply was finished and saved, but the visitor had left.
+          ...(visitorLeft ? { clientDisconnected: true } : {}),
         },
       });
     }

@@ -460,6 +460,9 @@ export class VoiceService {
     config?: VoiceConfigDto,
     /** Who the TTS calls are billed to. */
     usage?: VoiceUsageScope,
+    /** Aborted once nobody is listening: the remaining sentences come back as
+     *  text only, so the reply still completes without paying for audio. */
+    stopSpeaking?: AbortSignal,
   ): AsyncGenerator<VoiceStreamChunk> {
     const resolvedConfig = config ?? (await this.getVoiceConfig(agentId));
     if (resolvedConfig.ttsEnabled === false) {
@@ -492,6 +495,7 @@ export class VoiceService {
         resolvedConfig,
         provider,
         usage,
+        stopSpeaking,
       );
       return;
     }
@@ -506,6 +510,7 @@ export class VoiceService {
       resolvedConfig,
       provider,
       usage,
+      stopSpeaking,
     );
   }
 
@@ -568,6 +573,7 @@ export class VoiceService {
     config: VoiceConfigDto,
     provider: VoiceProvider,
     usage: VoiceUsageScope | undefined,
+    stopSpeaking: AbortSignal | undefined,
   ): AsyncGenerator<VoiceStreamChunk> {
     // openSynthesisSession is guaranteed by the caller's check, but TS can't
     // narrow that across the method boundary — fall through to per-sentence
@@ -580,6 +586,7 @@ export class VoiceService {
         config,
         provider,
         usage,
+        stopSpeaking,
       );
       return;
     }
@@ -610,6 +617,15 @@ export class VoiceService {
       () => (openSettled = true),
       () => (openSettled = true),
     );
+    // Nobody is listening any more: end the sentence being synthesised now
+    // rather than waiting on its audio, so the turn goes on to finish the text.
+    stopSpeaking?.addEventListener(
+      "abort",
+      () => {
+        sessionReady.then((session) => session.close()).catch(() => undefined);
+      },
+      { once: true },
+    );
 
     try {
       // Tokens stream in; we synthesise each sentence sequentially on the
@@ -631,8 +647,9 @@ export class VoiceService {
         // emoji-only chunk like a trailing "🔧🤖"), emit a text-only chunk (shows
         // in the transcript, no audio) and skip synthesis — this is what
         // prevents the "voice synthesis unavailable for this sentence" error.
+        // A sentence formed after the visitor left is text-only the same way.
         const speak = toSpeakableText(sentence);
-        if (!hasSpeakableContent(speak)) {
+        if (!hasSpeakableContent(speak) || stopSpeaking?.aborted) {
           yield {
             type: "audio",
             sentenceIndex: idx,
@@ -654,6 +671,7 @@ export class VoiceService {
         try {
           const session = await sessionReady;
           for await (const chunk of session.synthesize(speak)) {
+            if (stopSpeaking?.aborted) break;
             if (firstChunkLatencyMs === null) {
               firstChunkLatencyMs = chunk.latencyMs;
             }
@@ -678,6 +696,8 @@ export class VoiceService {
             chunkCount += 1;
           }
         } catch (err) {
+          // The session was closed because the visitor left: no fallback.
+          if (stopSpeaking?.aborted) return;
           // Mid-sentence session failure: if any chunks were yielded, accept
           // truncation (don't fall back — re-synthesising the full sentence
           // would double-play). If NO chunks yielded, fall back to batch HTTP.
@@ -841,6 +861,7 @@ export class VoiceService {
     config: VoiceConfigDto,
     provider: VoiceProvider,
     usage: VoiceUsageScope | undefined,
+    stopSpeaking: AbortSignal | undefined,
   ): AsyncGenerator<VoiceStreamChunk> {
     const sentenceBuffer = new SentenceBuffer();
     const ttsPromises: Promise<VoiceStreamChunk[]>[] = [];
@@ -884,6 +905,7 @@ export class VoiceService {
                   provider,
                   ttsPromises.length,
                   usage,
+                  stopSpeaking,
                 ),
               );
               notifyYielder();
@@ -902,6 +924,7 @@ export class VoiceService {
               provider,
               ttsPromises.length,
               usage,
+              stopSpeaking,
             ),
           );
           notifyYielder();
@@ -956,6 +979,7 @@ export class VoiceService {
     primaryProvider: VoiceProvider,
     sentenceIndex: number,
     usage: VoiceUsageScope | undefined,
+    stopSpeaking: AbortSignal | undefined,
   ): Promise<VoiceStreamChunk[]> {
     const out: VoiceStreamChunk[] = [];
     for await (const chunk of this.synthesizeSentenceWithFallback(
@@ -966,6 +990,7 @@ export class VoiceService {
       primaryProvider,
       sentenceIndex,
       usage,
+      stopSpeaking,
     )) {
       out.push(chunk);
     }
@@ -980,13 +1005,15 @@ export class VoiceService {
     primaryProvider: VoiceProvider,
     sentenceIndex: number,
     usage: VoiceUsageScope | undefined,
+    stopSpeaking: AbortSignal | undefined,
   ): AsyncGenerator<VoiceStreamChunk, boolean> {
     // Strip emoji/symbols before TTS (Sarvam rejects text with no language
     // characters); keep the ORIGINAL `sentence` for the display `text` field so
     // the chat still shows emojis. If nothing speakable remains (an emoji-only
     // chunk), emit a text-only chunk and skip synthesis — no error banner.
+    // A sentence formed after the visitor left is text-only the same way.
     const speak = toSpeakableText(sentence);
-    if (!hasSpeakableContent(speak)) {
+    if (!hasSpeakableContent(speak) || stopSpeaking?.aborted) {
       yield {
         type: "audio",
         sentenceIndex,

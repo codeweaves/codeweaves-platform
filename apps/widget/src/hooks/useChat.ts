@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useRef, useEffect } from "preact/hooks";
-import { batch } from "@preact/signals";
+import { batch, effect, untracked } from "@preact/signals";
 import {
   isLoading,
   isStreaming,
@@ -20,6 +20,7 @@ import {
   generateMessageId,
   handoverState,
   agentTyping,
+  trackReply,
 } from "../state/chat-store";
 import type { Message } from "../types/message";
 import { startStream } from "../services/stream-handler";
@@ -96,6 +97,7 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
   const loadingRef = useRef(false);
   const rateLimitedRef = useRef(false);
   const streamHandleRef = useRef<StreamHandle | null>(null);
+  const untrackReplyRef = useRef<(() => void) | null>(null);
   const streamContentRef = useRef("");
   /** Guard against store mutations from late async callbacks after abort/unmount */
   const streamAbortedRef = useRef(false);
@@ -108,11 +110,12 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
     null,
   );
 
-  // Cleanup all timers, active stream, handover poller + socket on unmount
+  // On close: stop timers, the handover poller and the socket. A reply that is
+  // still streaming is NOT aborted: it keeps writing into the chat store, which
+  // outlives the window, so the whole reply is there when the visitor reopens.
   useEffect(() => {
     const errorTimer = errorTimerRef;
     const rateLimitTimer = rateLimitTimerRef;
-    const streamHandle = streamHandleRef;
     const pollHandle = pollHandleRef;
     const agentTypingTimer = agentTypingTimerRef;
     return () => {
@@ -120,7 +123,6 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
       if (rateLimitTimer.current !== null) clearTimeout(rateLimitTimer.current);
       if (agentTypingTimer.current !== null)
         clearTimeout(agentTypingTimer.current);
-      streamHandle.current?.abort();
       pollHandle.current?.stop();
       disconnectHandoverSocket();
     };
@@ -136,6 +138,13 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
   }, []);
 
   // ── Human handover: receive loop (poll-while-escalated) ──────────────
+
+  const stopHandoverPolling = useCallback(() => {
+    pollHandleRef.current?.stop();
+    pollHandleRef.current = null;
+    disconnectHandoverSocket();
+    clearAgentTyping();
+  }, [clearAgentTyping]);
 
   /** Apply one poll response: append the human's new messages + track state. */
   const handlePollUpdate = useCallback(
@@ -180,15 +189,13 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
         }
         // SYSTEM messages are dashboard-internal — never shown to the visitor.
       }
-      handoverState.value = data.handoverState;
       if (data.handoverState === "NONE") {
         clearHandoverSession(agentId);
-        pollHandleRef.current = null; // the poller stops itself once state is NONE
-        disconnectHandoverSocket();
-        clearAgentTyping();
+        stopHandoverPolling();
       }
+      handoverState.value = data.handoverState;
     },
-    [agentId, clearAgentTyping],
+    [agentId, clearAgentTyping, stopHandoverPolling],
   );
 
   /**
@@ -225,35 +232,42 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
   }, [agentId, handlePollUpdate]);
 
   /**
-   * Apply a handover-state signal (from the text stream OR a voice turn):
-   * NONE → tear down; REQUESTED/ACTIVE_HUMAN → persist the session + start
-   * receiving the teammate's replies. Shared so voice reaches parity with text.
+   * Apply a handover-state signal (from the text stream OR a voice turn).
+   * Shared so voice reaches parity with text. The session is persisted or
+   * cleared BEFORE the state changes, because the effect below reads it.
    */
   const handleHandover = useCallback(
     (state: "NONE" | "REQUESTED" | "ACTIVE_HUMAN") => {
-      handoverState.value = state;
       if (state === "NONE") {
         clearHandoverSession(agentId);
-        pollHandleRef.current?.stop();
-        pollHandleRef.current = null;
-        disconnectHandoverSocket();
-        clearAgentTyping();
       } else {
         const sid = getSessionId();
         if (sid) persistHandoverSession(agentId, sid);
-        startHandoverPolling();
       }
+      handoverState.value = state;
     },
-    [agentId, clearAgentTyping, startHandoverPolling],
+    [agentId],
   );
 
-  // Reconnect: if this tab was reloaded mid-handover, session-manager restored
-  // the session — resume polling so the human's chat continues seamlessly.
-  useEffect(() => {
-    if (getPersistedHandoverSession(agentId)) {
-      startHandoverPolling();
-    }
-  }, [agentId, startHandoverPolling]);
+  // The open window receives the teammate's replies whenever the chat is
+  // escalated. It follows the state rather than each call site starting the
+  // poller, because a reply a closed window asked for can still change the
+  // state. A persisted session alone also counts: the tab was reloaded
+  // mid-handover and session-manager restored it.
+  useEffect(
+    () =>
+      effect(() => {
+        const escalated = handoverState.value !== "NONE";
+        untracked(() => {
+          if (escalated || getPersistedHandoverSession(agentId)) {
+            startHandoverPolling();
+          } else {
+            stopHandoverPolling();
+          }
+        });
+      }),
+    [agentId, startHandoverPolling, stopHandoverPolling],
+  );
 
   const clearError = useCallback(() => {
     error.value = null;
@@ -281,6 +295,8 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
     });
     loadingRef.current = false;
     streamHandleRef.current = null;
+    untrackReplyRef.current?.();
+    untrackReplyRef.current = null;
     streamContentRef.current = "";
   }, []);
 
@@ -305,6 +321,7 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
       if (streamHandleRef.current) {
         streamHandleRef.current.abort();
         streamHandleRef.current = null;
+        untrackReplyRef.current?.();
       }
 
       loadingRef.current = true;
@@ -425,6 +442,7 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
       );
 
       streamHandleRef.current = handle;
+      untrackReplyRef.current = trackReply(handle.abort);
     },
     [agentId, clearError, finishStream, showError, handleHandover],
   );
@@ -450,18 +468,14 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
         updateSession(agentId, res.sessionId);
         // Setting the state shows the handover-state-driven "connecting you…"
         // status line in the widget (survives reload — no fragile message).
-        handoverState.value = res.handoverState;
-        if (res.handoverState !== "NONE") {
-          persistHandoverSession(agentId, res.sessionId);
-          startHandoverPolling();
-        }
+        handleHandover(res.handoverState);
       } catch {
         showError(
           "Could not connect you to a human right now. Please try again.",
         );
       }
     })();
-  }, [agentId, showError, startHandoverPolling]);
+  }, [agentId, showError, handleHandover]);
 
   // Visitor typing → tell the connected agent (throttled, no-op unless a
   // handover socket is open). Safe to call on every keystroke.

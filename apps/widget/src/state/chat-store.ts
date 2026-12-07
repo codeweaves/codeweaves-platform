@@ -5,19 +5,19 @@
  * no prop drilling required. Signal reads auto-subscribe the component.
  */
 
-import { signal, computed } from '@preact/signals';
-import type { Message } from '../types/message';
+import { signal, computed } from "@preact/signals";
+import type { Message } from "../types/message";
 
 // ── Constants ────────────────────────────────────────────────────────
 
 const MAX_MESSAGES = 50;
-const GREETING_ID = '__greeting__';
+const GREETING_ID = "__greeting__";
 
 // Pre-existing sessionStorage entries written by earlier widget builds used
 // keys like `cw_messages_<agentId>_<sessionId|none>`. We no longer persist
 // across reloads — the prefix is kept solely so the init-time cleanup can
 // wipe any stale entries left over from older clients.
-const LEGACY_STORAGE_PREFIX = 'cw_messages_';
+const LEGACY_STORAGE_PREFIX = "cw_messages_";
 
 // ── Core signals ─────────────────────────────────────────────────────
 
@@ -25,7 +25,9 @@ const LEGACY_STORAGE_PREFIX = 'cw_messages_';
 export const messages = signal<Message[]>([]);
 
 /** Widget view state */
-export const widgetState = signal<'closed' | 'expanded' | 'minimized'>('closed');
+export const widgetState = signal<"closed" | "expanded" | "minimized">(
+  "closed",
+);
 
 /** Waiting for first response token */
 export const isLoading = signal(false);
@@ -50,7 +52,9 @@ export const isRateLimited = signal(false);
  * human was asked for (bot still replies); ACTIVE_HUMAN = a teammate is handling
  * it (AI paused, the widget polls for their replies).
  */
-export const handoverState = signal<'NONE' | 'REQUESTED' | 'ACTIVE_HUMAN'>('NONE');
+export const handoverState = signal<"NONE" | "REQUESTED" | "ACTIVE_HUMAN">(
+  "NONE",
+);
 
 /**
  * Whether the human teammate is currently typing. Ephemeral, socket-driven —
@@ -58,6 +62,26 @@ export const handoverState = signal<'NONE' | 'REQUESTED' | 'ACTIVE_HUMAN'>('NONE
  * idle window (or when the handover ends / their message lands).
  */
 export const agentTyping = signal(false);
+
+/**
+ * Replies still streaming, text or voice. A reply outlives the chat window that
+ * asked for it (closing the window keeps it arriving) but not the widget:
+ * resetStore aborts them, so a destroyed widget's reply never lands in the next.
+ */
+const repliesInFlight = new Set<() => void>();
+
+/** True while any reply streams, including one a closed window asked for. */
+export const replyInFlight = signal(false);
+
+/** Track a streaming reply. Call the returned function once it has settled. */
+export function trackReply(abort: () => void): () => void {
+  repliesInFlight.add(abort);
+  replyInFlight.value = true;
+  return () => {
+    repliesInFlight.delete(abort);
+    replyInFlight.value = repliesInFlight.size > 0;
+  };
+}
 
 // ── Computed signals ─────────────────────────────────────────────────
 
@@ -70,8 +94,8 @@ export const lastMessage = computed<Message | undefined>(
 );
 
 /** Whether any user messages exist (for starters visibility) */
-export const hasUserMessages = computed(
-  () => messages.value.some((m) => m.role === 'user'),
+export const hasUserMessages = computed(() =>
+  messages.value.some((m) => m.role === "user"),
 );
 
 /** Whether to show conversation starters */
@@ -91,7 +115,7 @@ export const showTyping = computed(
     isLoading.value &&
     !isStreaming.value &&
     messages.value.length > 0 &&
-    messages.value[messages.value.length - 1]?.role === 'user',
+    messages.value[messages.value.length - 1]?.role === "user",
 );
 
 /** Set the number of conversation starters (called once from config) */
@@ -103,8 +127,12 @@ export function setStarterCount(count: number): void {
 
 /** Revoke a blob URL from a message if present */
 function revokeBlobUrl(msg: Message): void {
-  if (msg.audioUrl && msg.audioUrl.startsWith('blob:')) {
-    try { URL.revokeObjectURL(msg.audioUrl); } catch { /* already revoked */ }
+  if (msg.audioUrl && msg.audioUrl.startsWith("blob:")) {
+    try {
+      URL.revokeObjectURL(msg.audioUrl);
+    } catch {
+      /* already revoked */
+    }
   }
 }
 
@@ -191,23 +219,31 @@ export function clearLegacyPersistedMessages(agentId: string): void {
 let idCounter = 0;
 export function generateMessageId(prefix: string): string {
   idCounter += 1;
-  const random = typeof crypto !== 'undefined' && crypto.getRandomValues
-    ? Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(36)).join('').slice(0, 8)
-    : Math.random().toString(36).slice(2, 10);
+  const random =
+    typeof crypto !== "undefined" && crypto.getRandomValues
+      ? Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) =>
+          b.toString(36),
+        )
+          .join("")
+          .slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
   return `${prefix}-${Date.now()}-${idCounter}-${random}`;
 }
 
 /** Reset all store state (for widget destroy) */
 export function resetStore(): void {
+  repliesInFlight.forEach((abort) => abort());
+  repliesInFlight.clear();
+  replyInFlight.value = false;
   clearMessages();
-  widgetState.value = 'closed';
+  widgetState.value = "closed";
   isLoading.value = false;
   isStreaming.value = false;
   error.value = null;
   sessionId.value = null;
   streamingMessageId.value = null;
   isRateLimited.value = false;
-  handoverState.value = 'NONE';
+  handoverState.value = "NONE";
   agentTyping.value = false;
   starterCount.value = 0;
   idCounter = 0;
