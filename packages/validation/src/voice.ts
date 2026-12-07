@@ -58,14 +58,14 @@ export const voiceConfigSchema = z.object({
   ttsSpeed: z.number().min(0.5).max(2.0).default(1.0),
   autoDetectLanguage: z.boolean().default(true),
   /**
-   * Per-agent rollout flag for WebSocket streaming TTS. When `true`,
-   * VoiceService.streamingTTS uses `provider.synthesizeStream()` if the
-   * resolved provider implements it; falls back to batch `synthesize()`
-   * otherwise. Defaults to `false` so existing agents keep the
-   * (predictable, well-tested) batch behaviour until manually flipped.
-   * Expected gain: ~300-800ms per sentence of audio latency.
+   * WebSocket streaming TTS. When `true`, VoiceService.streamingTTS keeps one
+   * provider WS open for the turn if the resolved provider supports it, and
+   * falls back to batch `synthesize()` per sentence when it does not or when
+   * the WS fails. On by default: it reaches first audio sooner than batch
+   * HTTP and returns uncompressed PCM instead of MP3. An agent that saved
+   * `false` keeps it.
    */
-  ttsStreaming: z.boolean().default(false),
+  ttsStreaming: z.boolean().default(true),
 });
 
 export type VoiceConfigDto = z.infer<typeof voiceConfigSchema>;

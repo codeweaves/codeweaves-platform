@@ -588,20 +588,26 @@ export class VoiceService {
     let fullText = "";
     let sentenceIndex = 0;
     let successCount = 0;
-    let session: TTSSession | null = null;
     // Restores the newline/blank-line each sentence was preceded by, so the
     // client can append chunks verbatim and see the real layout while streaming.
     const displayText = new DisplayTextTracker(() => fullText);
 
-    try {
-      session = await provider.openSynthesisSession({
-        language: lang,
-        agentId,
-        voiceId: config.ttsVoiceId,
-        speed: config.ttsSpeed,
-        usage,
-      });
+    // Not awaited here: the WS handshake runs while the LLM prepares and
+    // writes its first sentence, instead of before the LLM starts. The first
+    // sentence awaits it; a failed open drops that sentence (and each later
+    // one) to the batch fallback below rather than failing the turn.
+    const sessionReady: Promise<TTSSession> = provider.openSynthesisSession({
+      language: lang,
+      agentId,
+      voiceId: config.ttsVoiceId,
+      speed: config.ttsSpeed,
+      usage,
+    });
+    // Observed now so a failed open is never an unhandled rejection while no
+    // sentence has awaited it yet.
+    sessionReady.catch(() => undefined);
 
+    try {
       // Tokens stream in; we synthesise each sentence sequentially on the
       // session as it forms. The session itself manages the WS lifecycle.
       const renderSentence = async function* (
@@ -642,7 +648,8 @@ export class VoiceService {
         }
 
         try {
-          for await (const chunk of session!.synthesize(speak)) {
+          const session = await sessionReady;
+          for await (const chunk of session.synthesize(speak)) {
             if (firstChunkLatencyMs === null) {
               firstChunkLatencyMs = chunk.latencyMs;
             }
@@ -804,6 +811,7 @@ export class VoiceService {
         yield* emit(remaining);
       }
     } finally {
+      const session = await sessionReady.catch(() => null);
       if (session) {
         try {
           await session.close();

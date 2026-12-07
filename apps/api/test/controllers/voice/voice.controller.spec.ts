@@ -343,6 +343,63 @@ describe("VoiceController", () => {
 
       expect(res.status).toHaveBeenCalledWith(HttpStatus.TOO_MANY_REQUESTS);
       expect(result.errorCode).toBe(voiceErrorCodes.RATE_LIMITED);
+      expect(mockVoiceService.transcribe).not.toHaveBeenCalled();
+    });
+
+    it("answers a rate-limited turn without reading consent, the agent or the voice config", async () => {
+      mockMessageRateLimitService.checkMessageRateLimit.mockResolvedValueOnce({
+        allowed: false,
+        message: "Slow down",
+        retryAfterSeconds: 30,
+      });
+      const res = createMockResponse();
+
+      const result = (await controller.voiceConversation(
+        createMockAudioFile(),
+        { agentId: AGENT_ID },
+        streamingReq(),
+        res,
+      )) as ErrorResult;
+
+      expect(result.errorCode).toBe(voiceErrorCodes.RATE_LIMITED);
+      expect(mockConsentService.assertConsented).not.toHaveBeenCalled();
+      expect(mockPrismaService.agent.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(mockVoiceService.getVoiceConfig).not.toHaveBeenCalled();
+    });
+
+    it("starts the consent, agent and voice-config reads together, and STT only after all of them", async () => {
+      mockVoiceService.transcribe.mockResolvedValueOnce({
+        ...mockSttResult,
+        transcript: "",
+      });
+      const agentRow = await mockPrismaService.agent.findUniqueOrThrow();
+      const voiceConfig = await mockVoiceService.getVoiceConfig();
+      const answers: Array<() => void> = [];
+      const held = <T>(value: T) =>
+        new Promise<T>((resolve) => answers.push(() => resolve(value)));
+      mockConsentService.assertConsented.mockImplementationOnce(() =>
+        held(null),
+      );
+      mockPrismaService.agent.findUniqueOrThrow.mockImplementationOnce(() =>
+        held(agentRow),
+      );
+      mockVoiceService.getVoiceConfig.mockImplementationOnce(() =>
+        held(voiceConfig),
+      );
+
+      const turn = controller.voiceConversation(
+        createMockAudioFile(),
+        { agentId: AGENT_ID, sessionId: SESSION_ID },
+        streamingReq(),
+        createMockResponse(),
+      );
+      await new Promise((r) => setImmediate(r));
+
+      expect(answers).toHaveLength(3);
+      expect(mockVoiceService.transcribe).not.toHaveBeenCalled();
+      answers.forEach((answer) => answer());
+      await turn;
+      expect(mockVoiceService.transcribe).toHaveBeenCalled();
     });
 
     it("refuses a first voice turn without consent BEFORE the audio reaches STT", async () => {
