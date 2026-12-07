@@ -231,6 +231,36 @@ describe("VoiceService - streamingTTS", () => {
       expect(session.close).toHaveBeenCalled();
     });
 
+    it("ends the turn without waiting for a session that is still opening", async () => {
+      const sarvam = allProviders[1]!;
+      const session = pcmSession();
+      let openSession!: (s: typeof session) => void;
+      sarvam.openSynthesisSession = jest.fn(
+        () => new Promise((resolve) => (openSession = resolve)),
+      ) as unknown as VoiceProvider["openSynthesisSession"];
+
+      // eslint-disable-next-line require-yield
+      async function* failingLlm(): AsyncGenerator<TokenStreamChunk> {
+        throw new Error("llm failed");
+      }
+
+      await expect(
+        collectChunks(
+          service.streamingTTS(
+            failingLlm(),
+            "hi",
+            "agent-1",
+            voiceConfigSchema.parse({ ttsStreaming: true }),
+          ),
+        ),
+      ).rejects.toThrow("llm failed");
+      expect(session.close).not.toHaveBeenCalled();
+
+      openSession(session);
+      await new Promise((r) => setImmediate(r));
+      expect(session.close).toHaveBeenCalledTimes(1);
+    });
+
     it("speaks every sentence through batch TTS when the session fails to open", async () => {
       const sarvam = allProviders[1]!;
       sarvam.openSynthesisSession = jest

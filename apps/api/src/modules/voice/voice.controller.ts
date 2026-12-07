@@ -117,6 +117,22 @@ export class VoiceController {
       res.status(HttpStatus.BAD_REQUEST);
       return audioValidationError;
     }
+    // The reply only streams as NDJSON. Refused here, before any read or any
+    // audio leaves for (billed) speech-to-text.
+    if (!req.headers["accept"]?.includes("application/x-ndjson")) {
+      this.log.warn(
+        "voiceConversation",
+        "client does not accept application/x-ndjson",
+        { publicAgentId: dto.agentId },
+      );
+      res.status(HttpStatus.NOT_ACCEPTABLE);
+      return {
+        error: true,
+        errorCode: voiceErrorCodes.PROVIDER_UNAVAILABLE,
+        message:
+          "Voice conversation requires a streaming-capable client (Accept: application/x-ndjson).",
+      };
+    }
 
     // Resolve publicId → internal UUID (widget sends publicId, not UUID)
     const agent = await this.chatService.resolveAgent(dto.agentId);
@@ -256,34 +272,22 @@ export class VoiceController {
           agentId: resolvedAgentId,
           detectedLanguage: sttResult.detectedLanguage,
         });
+        this.voiceLog.logNoSpeech({
+          agentId: resolvedAgentId,
+          sessionId: dto.sessionId,
+          visitorId: visitor.visitorId,
+          provider: sttResult.provider,
+          detectedLanguage: sttResult.detectedLanguage,
+          languageConfidence: sttResult.confidence,
+          audioBytes: audioFile.buffer.length,
+          durationMs: dto.durationMs,
+        });
         res.status(HttpStatus.UNPROCESSABLE_ENTITY);
         return {
           error: true,
           errorCode: voiceErrorCodes.NO_SPEECH_DETECTED,
           message:
             "We couldn't make that out. Please try again from a quieter spot.",
-        };
-      }
-
-      // Streaming-only path. Clients MUST send Accept: application/x-ndjson.
-      // Every voice consumer uses streaming exclusively.
-      const clientAcceptsNdjson = req.headers["accept"]?.includes(
-        "application/x-ndjson",
-      );
-      if (!clientAcceptsNdjson) {
-        this.log.warn(
-          "voiceConversation",
-          "client does not accept application/x-ndjson",
-          {
-            agentId: resolvedAgentId,
-          },
-        );
-        res.status(HttpStatus.NOT_ACCEPTABLE);
-        return {
-          error: true,
-          errorCode: voiceErrorCodes.PROVIDER_UNAVAILABLE,
-          message:
-            "Voice conversation requires a streaming-capable client (Accept: application/x-ndjson).",
         };
       }
 

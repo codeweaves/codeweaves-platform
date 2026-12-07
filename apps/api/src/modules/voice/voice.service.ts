@@ -605,7 +605,11 @@ export class VoiceService {
     });
     // Observed now so a failed open is never an unhandled rejection while no
     // sentence has awaited it yet.
-    sessionReady.catch(() => undefined);
+    let openSettled = false;
+    sessionReady.then(
+      () => (openSettled = true),
+      () => (openSettled = true),
+    );
 
     try {
       // Tokens stream in; we synthesise each sentence sequentially on the
@@ -811,14 +815,12 @@ export class VoiceService {
         yield* emit(remaining);
       }
     } finally {
-      const session = await sessionReady.catch(() => null);
-      if (session) {
-        try {
-          await session.close();
-        } catch {
-          // ignore — session is being torn down anyway
-        }
-      }
+      const closed = sessionReady
+        .then((session) => session.close())
+        .catch(() => undefined);
+      // A handshake still in flight must not hold up the end of the turn (an
+      // LLM error or a client disconnect); the session closes once it opens.
+      if (openSettled) await closed;
     }
 
     yield { type: "end", fullText, totalSentences: successCount };
