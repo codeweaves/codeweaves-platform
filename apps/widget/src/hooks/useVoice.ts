@@ -17,6 +17,7 @@ import {
 } from "../services/voice-client";
 import { getSessionId, updateSession } from "../services/session-manager";
 import { CONSENT_REQUIRED, applyConsentRequired } from "../services/consent";
+import { trackReply } from "../state/chat-store";
 
 export type VoiceState = "idle" | "listening" | "processing" | "playing";
 
@@ -225,7 +226,13 @@ export function useVoice({
     setVoiceState(state);
   }, []);
 
-  const cleanup = useCallback(() => {
+  // Closing the widget: the mic and any playing audio stop at once, and a
+  // recording in progress is discarded rather than sent. A reply already on
+  // its way is NOT aborted: its text keeps landing in the chat store (which
+  // outlives the window), its idle and hard deadlines stay armed, and the
+  // stopped playback queue ignores the rest of its audio.
+  const releaseOnClose = useCallback(() => {
+    cancelledRef.current = true;
     if (autoStopTimerRef.current) {
       clearTimeout(autoStopTimerRef.current);
       autoStopTimerRef.current = null;
@@ -233,14 +240,6 @@ export function useVoice({
     if (durationTimerRef.current) {
       clearInterval(durationTimerRef.current);
       durationTimerRef.current = null;
-    }
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
-    if (hardDeadlineRef.current) {
-      clearTimeout(hardDeadlineRef.current);
-      hardDeadlineRef.current = null;
     }
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       recorderRef.current.stop();
@@ -262,8 +261,6 @@ export function useVoice({
       audioContextRef.current = null;
     }
     chunksRef.current = [];
-    abortRef.current?.abort();
-    abortRef.current = null;
     playbackQueueRef.current?.stop();
     playbackQueueRef.current = null;
   }, []);
@@ -299,6 +296,7 @@ export function useVoice({
 
       const controller = new AbortController();
       abortRef.current = controller;
+      const untrackReply = trackReply(() => controller.abort());
       timedOutRef.current = false;
 
       // Arm (and re-arm) an IDLE timeout. It fires only after IDLE_TIMEOUT_MS with
@@ -459,6 +457,7 @@ export function useVoice({
         // an early `return` above must not leave a 200s timer holding this turn's
         // controller — it would abort a LATER turn.
         clearStreamTimers();
+        untrackReply();
         if (abortRef.current === controller) {
           abortRef.current = null;
         }
@@ -593,14 +592,12 @@ export function useVoice({
 
   useEffect(() => {
     return () => {
-      cleanup();
-      playbackQueueRef.current?.stop();
-      playbackQueueRef.current = null;
+      releaseOnClose();
       if (errorTimerRef.current) {
         clearTimeout(errorTimerRef.current);
       }
     };
-  }, [cleanup]);
+  }, [releaseOnClose]);
 
   const getAnalyser = useCallback(() => analyserRef.current, []);
 

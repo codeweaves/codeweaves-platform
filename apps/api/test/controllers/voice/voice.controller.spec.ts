@@ -1102,6 +1102,162 @@ describe("VoiceController", () => {
       });
     });
 
+    it("finishes and saves the whole reply when the visitor disconnects mid-reply, without more audio", async () => {
+      mockVoiceService.transcribe.mockResolvedValue(mockSttResult);
+      const res = createMockStreamingResponse();
+      let disconnect!: () => void;
+      (res.on as jest.Mock).mockImplementation(
+        (event: string, handler: () => void) => {
+          if (event === "close") disconnect = handler;
+          return res;
+        },
+      );
+
+      async function* mockVoiceStream() {
+        yield {
+          type: "audio" as const,
+          sentenceIndex: 0,
+          text: "Hello!",
+          audio: "base64audio",
+          audioFormat: "audio/mp3",
+          audioDurationMs: 1000,
+          ttsLatencyMs: 50,
+        };
+        disconnect();
+        yield {
+          type: "audio" as const,
+          sentenceIndex: 1,
+          text: "How can I help?",
+          audio: "",
+          audioFormat: "audio/mp3",
+          audioDurationMs: null,
+          ttsLatencyMs: 0,
+        };
+        yield {
+          type: "end" as const,
+          fullText: "Hello! How can I help?",
+          totalSentences: 2,
+        };
+      }
+      mockVoiceService.streamingTTS.mockReturnValue(mockVoiceStream());
+
+      await controller.voiceConversation(
+        createMockAudioFile(),
+        { agentId: AGENT_ID, sessionId: SESSION_ID },
+        createMockRequest({ accept: "application/x-ndjson" }),
+        res,
+      );
+
+      const llmSignal = mockDirectChatService.stream.mock.calls[0][0]
+        .abortSignal as AbortSignal;
+      const stopSpeaking = mockVoiceService.streamingTTS.mock
+        .calls[0][5] as AbortSignal;
+      expect(llmSignal.aborted).toBe(false);
+      expect(stopSpeaking.aborted).toBe(true);
+      // transcription + the first sentence; nothing written after the disconnect
+      expect(res.write).toHaveBeenCalledTimes(2);
+      expect(res.end).not.toHaveBeenCalled();
+      expect(mockChatService.saveAssistantMessage).toHaveBeenCalledWith(
+        mockSession,
+        "Hello! How can I help?",
+        expect.any(Object),
+      );
+      expect(mockVoiceEventLogger.logReplySent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ clientDisconnected: true }),
+        }),
+      );
+      expect(mockVoiceEventLogger.logStreamFailed).not.toHaveBeenCalled();
+    });
+
+    it("notices a visitor who left during transcription: no audio, reply still saved", async () => {
+      mockVoiceService.transcribe.mockResolvedValue(mockSttResult);
+      const res = Object.assign(createMockStreamingResponse(), {
+        destroyed: true,
+      });
+      async function* mockVoiceStream() {
+        yield {
+          type: "end" as const,
+          fullText: "Hello! How can I help?",
+          totalSentences: 1,
+        };
+      }
+      mockVoiceService.streamingTTS.mockReturnValue(mockVoiceStream());
+
+      await controller.voiceConversation(
+        createMockAudioFile(),
+        { agentId: AGENT_ID, sessionId: SESSION_ID },
+        createMockRequest({ accept: "application/x-ndjson" }),
+        res,
+      );
+
+      const stopSpeaking = mockVoiceService.streamingTTS.mock
+        .calls[0][5] as AbortSignal;
+      expect(stopSpeaking.aborted).toBe(true);
+      expect(mockChatService.saveAssistantMessage).toHaveBeenCalledWith(
+        mockSession,
+        "Hello! How can I help?",
+        expect.any(Object),
+      );
+      expect(mockVoiceEventLogger.logReplySent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ clientDisconnected: true }),
+        }),
+      );
+    });
+
+    it("ends a turn that stalls after the visitor left at the idle watchdog, as a timeout", async () => {
+      jest.useFakeTimers();
+      try {
+        mockVoiceService.transcribe.mockResolvedValue(mockSttResult);
+        const res = createMockStreamingResponse();
+        let disconnect!: () => void;
+        (res.on as jest.Mock).mockImplementation(
+          (event: string, handler: () => void) => {
+            if (event === "close") disconnect = handler;
+            return res;
+          },
+        );
+        let markStalled!: () => void;
+        const stalled = new Promise<void>((resolve) => (markStalled = resolve));
+        async function* mockVoiceStream() {
+          yield {
+            type: "audio" as const,
+            sentenceIndex: 0,
+            text: "Hello!",
+            audio: "base64audio",
+            audioFormat: "audio/mp3",
+            audioDurationMs: 1000,
+            ttsLatencyMs: 50,
+          };
+          disconnect();
+          const llmSignal = mockDirectChatService.stream.mock.calls[0][0]
+            .abortSignal as AbortSignal;
+          markStalled();
+          await new Promise((resolve) =>
+            llmSignal.addEventListener("abort", resolve),
+          );
+        }
+        mockVoiceService.streamingTTS.mockReturnValue(mockVoiceStream());
+
+        const turn = controller.voiceConversation(
+          createMockAudioFile(),
+          { agentId: AGENT_ID, sessionId: SESSION_ID },
+          createMockRequest({ accept: "application/x-ndjson" }),
+          res,
+        );
+        await stalled;
+        await jest.advanceTimersByTimeAsync(26_000);
+        await turn;
+
+        expect(mockVoiceEventLogger.logStreamFailed).toHaveBeenCalledWith(
+          expect.objectContaining({ reason: "timeout", clientAborted: true }),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("handover pause: captures the inbound once (no double-persist) and skips the AI", async () => {
       mockVoiceService.transcribe.mockResolvedValue(mockSttResult);
       // Once, so it can't leak into sibling tests (default stays false).

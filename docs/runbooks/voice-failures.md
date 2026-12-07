@@ -13,7 +13,9 @@ WHERE channel = 'VOICE' AND success = false AND "createdAt" > now() - interval '
 GROUP BY 1, 2, 3 ORDER BY 4 DESC;
 ```
 
-Names: `VOICE_STT_FAILED`, `VOICE_TTS_SENTENCE_FAILED`, `TTS_ALL_PROVIDERS_FAILED`, `VOICE_STREAM_FAILED` (reason `client_disconnected` vs `empty_reply`), `VOICE_NO_SPEECH_DETECTED`, `VOICE_CONVERSATION_EXCEPTION`.
+Names: `VOICE_STT_FAILED`, `VOICE_TTS_SENTENCE_FAILED`, `TTS_ALL_PROVIDERS_FAILED`, `VOICE_STREAM_FAILED` (reason `timeout` vs `empty_reply`; `clientAborted` says whether the visitor had left), `VOICE_NO_SPEECH_DETECTED`, `VOICE_CONVERSATION_EXCEPTION`.
+
+A visitor who leaves mid-reply does not fail the turn. The audio stops, the reply text still finishes and is saved, and `VOICE_REPLY_SENT` (and `WIDGET_REPLY_SENT` for text) carries `clientDisconnected: true`.
 
 ## Cause and fix by pattern
 
@@ -24,7 +26,7 @@ Names: `VOICE_STT_FAILED`, `VOICE_TTS_SENTENCE_FAILED`, `TTS_ALL_PROVIDERS_FAILE
 | `TTS_ALL_PROVIDERS_FAILED`                                                          | Sarvam and ElevenLabs both failed for that language                                                                     | Check both status pages. Language unsupported by both: set the agent `defaultLanguage`                                   |
 | "Voice stream timeout", reason `first-chunk`                                        | No audio within 45 s: LLM slow and TTS slow, or a provider WebSocket hanging then falling back                          | See llm-provider-outage.md; check Sarvam WS. Watchdogs: 45 s first chunk, 25 s idle, 180 s total                         |
 | Many `VOICE_NO_SPEECH_DETECTED`                                                     | Visitors sending silence or noise (low `languageConfidence`, odd `detectedLanguage`), or a mic that records too quietly | Not a server fault. Each one is still a billed STT call. A sudden rise for one agent points at the widget mic capture    |
-| Many `VOICE_STREAM_FAILED` with `client_disconnected`                               | Visitors closing the tab mid-reply, or the widget idle timeout firing                                                   | Not a server fault unless latency is also up. Compare `timeToFirstChunkMs` in `chat_messages.metadata`                   |
+| `VOICE_STREAM_FAILED` with `timeout`                                                | A watchdog ended a stalled stream (45 s first chunk, 25 s idle, 180 s total); the reply is not saved                    | Check the same-correlationId `SARVAM_TTS_*` and LLM rows for the stage that stalled                                      |
 | Sarvam 429                                                                          | Concurrency cap hit (`SARVAM_MAX_CONCURRENT`, default 3)                                                                | Raise only if the Sarvam plan allows more parallel synthesis                                                             |
 | 400 `INVALID_AUDIO`                                                                 | MIME not in allowlist (webm, wav, mp3, mpeg, ogg, mp4, aac) or over 10 MB                                               | Browser sent an unexpected container; check the widget MediaRecorder mimeType                                            |
 
