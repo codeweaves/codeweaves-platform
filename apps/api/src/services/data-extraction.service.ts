@@ -46,6 +46,12 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DataExtractionService.name);
 
   private static readonly MAX_PER_PASS = 200;
+  /**
+   * How long one instance owns a conversation it claimed. Longer than the
+   * slowest extraction, so a live claim never expires; short enough that a
+   * conversation claimed by an instance that died is picked up again soon.
+   */
+  private static readonly CLAIM_LEASE_MS = 5 * 60_000;
   private static readonly TRANSCRIPT_CHAR_CAP = 24000;
   private static readonly DEFAULT_DEBOUNCE_MS = 60_000;
   private static readonly DEFAULT_POLL_MS = 30_000;
@@ -191,9 +197,14 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
       due: due.length,
     });
 
+    let claimed = 0;
     let captured = 0;
     let retried = 0;
     for (const session of due) {
+      const lease = await this.claim(session.id, session.extractionDueAt);
+      if (!lease) continue;
+      claimed += 1;
+
       const outcome = await this.extractForSession(session.id).catch((err) => {
         this.logger.warn(
           `Extraction failed for session ${session.id}: ${err instanceof Error ? err.message : "unknown"}`,
@@ -201,38 +212,61 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
         return "retry" as const;
       });
 
-      // 'retry' (extractor couldn't run) → leave the marker so a later pass
-      // tries again. Otherwise clear it — but only if a newer turn hasn't
-      // pushed the due time forward meanwhile (race-safe: updateMany matches
-      // zero rows if it moved, so the session stays due and is reprocessed
-      // next pass, merging the newer data).
+      // Both writes match on the lease, so they change nothing when a newer
+      // turn re-stamped the due time meanwhile: that conversation stays due
+      // and the next pass merges the newer data.
       if (outcome === "retry") {
         retried += 1;
+        await this.swapMarker(session.id, lease, session.extractionDueAt);
         continue;
       }
-      await this.prisma.chatSession.updateMany({
-        where: { id: session.id, extractionDueAt: session.extractionDueAt },
-        data: { extractionDueAt: null },
-      });
+      await this.swapMarker(session.id, lease, null);
       if (outcome === "captured") captured += 1;
     }
 
     this.logger.log(
-      `Extraction poll done: captured ${captured}/${due.length}.`,
+      `Extraction poll done: captured ${captured}/${claimed} (${due.length} due).`,
     );
-    if (retried === due.length) {
+    if (claimed > 0 && retried === claimed) {
       this.internalLog.logFailed(
         "DATA_EXTRACTION_RUN_FAILED",
         new Error("every due conversation failed to extract"),
-        { metadata: { due: due.length, retried } },
+        { metadata: { due: due.length, claimed, retried } },
       );
       return { captured, stalled: true };
     }
     this.internalLog.logCompleted("DATA_EXTRACTION_RUN_COMPLETED", {
       latencyMs: Date.now() - start,
-      metadata: { due: due.length, captured, retried },
+      metadata: { due: due.length, claimed, captured, retried },
     });
     return { captured, stalled: false };
+  }
+
+  /**
+   * Take ownership of one due conversation. Several API instances run passes
+   * at the same time, so the due marker is swapped for a lease in one atomic
+   * write: only one instance's write matches, the others skip the row.
+   * Returns the lease, or null when another instance owns the conversation.
+   */
+  private async claim(
+    chatSessionId: string,
+    dueAt: Date | null,
+  ): Promise<Date | null> {
+    const lease = new Date(Date.now() + DataExtractionService.CLAIM_LEASE_MS);
+    const won = await this.swapMarker(chatSessionId, dueAt, lease);
+    return won ? lease : null;
+  }
+
+  private async swapMarker(
+    chatSessionId: string,
+    expected: Date | null,
+    next: Date | null,
+  ): Promise<boolean> {
+    const { count } = await this.prisma.chatSession.updateMany({
+      where: { id: chatSessionId, extractionDueAt: expected },
+      data: { extractionDueAt: next },
+    });
+    return count === 1;
   }
 
   /**
