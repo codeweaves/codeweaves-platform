@@ -176,7 +176,10 @@ export interface TTSSession {
    * sentence's audio chunks before moving to the next sentence's text.)
    */
   synthesize(text: string): AsyncIterable<TTSStreamChunk>;
-  /** Close the underlying connection. Safe to call multiple times. */
+  /**
+   * Close the underlying connection. Safe to call multiple times. A
+   * synthesize() still waiting on audio ends without error.
+   */
   close(): Promise<void>;
 }
 

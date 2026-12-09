@@ -16,7 +16,7 @@ import { pageLoad, widgetLeak, widgetLoad, widgetReply } from './lib/perf.mjs';
 
 const HELP = `cw-verify <group> <command> [--flags]   (all output is JSON)
 
-stack up [--prod] [--only api,web,widget,host] [--reuse]   start Docker, API :3001, web :3000, widget :5173, host page :5180
+stack up [--prod] [--only api,web,widget,host] [--reuse]   start Docker, API :8238, web :8237, widget :8239, host page :8240
                                                   --prod builds web + widget and serves the built output (use for perf)
 stack down [--dry-run]                            stop only what this run started (pid + command line checked)
 doctor                                            is this instance worth driving?

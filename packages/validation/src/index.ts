@@ -17,6 +17,7 @@ export * from "./contrast.js";
 
 // Re-export chat schemas and types
 export * from "./chat.js";
+export * from "./chat-limits.js";
 
 // Visitor page URL cleaning (ADR-0020)
 export * from "./page-url.js";

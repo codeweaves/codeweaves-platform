@@ -8,6 +8,7 @@ import { VoiceModule } from "../voice/voice.module";
 
 import { WhatsappChannelController } from "./whatsapp-channel.controller";
 import { WhatsappChannelService } from "./whatsapp-channel.service";
+import { WhatsappInboundDedupService } from "./whatsapp-inbound-dedup.service";
 import { WhatsappInboundService } from "./whatsapp-inbound.service";
 import { WhatsappSendModule } from "./whatsapp-send.module";
 import { WhatsappUsageService } from "./whatsapp-usage.service";
@@ -15,7 +16,7 @@ import { WhatsappWebhookController } from "./whatsapp-webhook.controller";
 
 /**
  * WhatsApp channel: a second front-end onto the same agents the widget serves.
- * Inbound is webhook-driven and processed INLINE — no BullMQ, no Redis. The
+ * Inbound is webhook-driven and processed INLINE, with no queue. The
  * webhook ACKs Meta immediately, then runs the agent in the background (see
  * WhatsappWebhookController). We dropped the queue because its worker polled
  * Redis around the clock even when idle. See docs/plans/redis-usage-reduction.md.
@@ -40,6 +41,7 @@ import { WhatsappWebhookController } from "./whatsapp-webhook.controller";
   providers: [
     WhatsappChannelService,
     WhatsappInboundService,
+    WhatsappInboundDedupService,
     WhatsappUsageService,
   ],
 })

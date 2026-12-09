@@ -46,6 +46,12 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DataExtractionService.name);
 
   private static readonly MAX_PER_PASS = 200;
+  /**
+   * How long one instance owns a conversation it claimed. Longer than the
+   * slowest extraction, so a live claim never expires; short enough that a
+   * conversation claimed by an instance that died is picked up again soon.
+   */
+  private static readonly CLAIM_LEASE_MS = 5 * 60_000;
   private static readonly TRANSCRIPT_CHAR_CAP = 24000;
   private static readonly DEFAULT_DEBOUNCE_MS = 60_000;
   private static readonly DEFAULT_POLL_MS = 30_000;
@@ -191,9 +197,14 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
       due: due.length,
     });
 
+    let claimed = 0;
     let captured = 0;
     let retried = 0;
     for (const session of due) {
+      const lease = await this.claim(session.id, session.extractionDueAt);
+      if (!lease) continue;
+      claimed += 1;
+
       const outcome = await this.extractForSession(session.id).catch((err) => {
         this.logger.warn(
           `Extraction failed for session ${session.id}: ${err instanceof Error ? err.message : "unknown"}`,
@@ -201,38 +212,61 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
         return "retry" as const;
       });
 
-      // 'retry' (extractor couldn't run) → leave the marker so a later pass
-      // tries again. Otherwise clear it — but only if a newer turn hasn't
-      // pushed the due time forward meanwhile (race-safe: updateMany matches
-      // zero rows if it moved, so the session stays due and is reprocessed
-      // next pass, merging the newer data).
+      // Both writes match on the lease, so they change nothing when a newer
+      // turn re-stamped the due time meanwhile: that conversation stays due
+      // and the next pass merges the newer data.
       if (outcome === "retry") {
         retried += 1;
+        await this.swapMarker(session.id, lease, session.extractionDueAt);
         continue;
       }
-      await this.prisma.chatSession.updateMany({
-        where: { id: session.id, extractionDueAt: session.extractionDueAt },
-        data: { extractionDueAt: null },
-      });
+      await this.swapMarker(session.id, lease, null);
       if (outcome === "captured") captured += 1;
     }
 
     this.logger.log(
-      `Extraction poll done: captured ${captured}/${due.length}.`,
+      `Extraction poll done: captured ${captured}/${claimed} (${due.length} due).`,
     );
-    if (retried === due.length) {
+    if (claimed > 0 && retried === claimed) {
       this.internalLog.logFailed(
         "DATA_EXTRACTION_RUN_FAILED",
         new Error("every due conversation failed to extract"),
-        { metadata: { due: due.length, retried } },
+        { metadata: { due: due.length, claimed, retried } },
       );
       return { captured, stalled: true };
     }
     this.internalLog.logCompleted("DATA_EXTRACTION_RUN_COMPLETED", {
       latencyMs: Date.now() - start,
-      metadata: { due: due.length, captured, retried },
+      metadata: { due: due.length, claimed, captured, retried },
     });
     return { captured, stalled: false };
+  }
+
+  /**
+   * Take ownership of one due conversation. Several API instances run passes
+   * at the same time, so the due marker is swapped for a lease in one atomic
+   * write: only one instance's write matches, the others skip the row.
+   * Returns the lease, or null when another instance owns the conversation.
+   */
+  private async claim(
+    chatSessionId: string,
+    dueAt: Date | null,
+  ): Promise<Date | null> {
+    const lease = new Date(Date.now() + DataExtractionService.CLAIM_LEASE_MS);
+    const won = await this.swapMarker(chatSessionId, dueAt, lease);
+    return won ? lease : null;
+  }
+
+  private async swapMarker(
+    chatSessionId: string,
+    expected: Date | null,
+    next: Date | null,
+  ): Promise<boolean> {
+    const { count } = await this.prisma.chatSession.updateMany({
+      where: { id: chatSessionId, extractionDueAt: expected },
+      data: { extractionDueAt: next },
+    });
+    return count === 1;
   }
 
   /**
@@ -273,8 +307,14 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
         key: field.key,
         label: field.label,
         jsonType: toJsonType(field.type),
-        description: field.description,
+        description:
+          field.type === "NAME"
+            ? [field.description, NAME_FIELD_HINT].filter(Boolean).join(" ")
+            : field.description,
       }),
+    );
+    const typeByKey = new Map(
+      session.agent.dataFields.map((f) => [f.key, f.type] as const),
     );
 
     // Nothing from the user → nothing of theirs to capture; skip the LLM call.
@@ -308,9 +348,30 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     );
     const values: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(rawValues)) {
-      values[key] =
+      const plain =
         typeof value === "string" ? piiCtx.detokenize(value) : value;
+      if (typeByKey.get(key) === "NAME") {
+        const name = typeof plain === "string" ? personName(plain) : null;
+        if (name === null) {
+          // Visitors type HTML, encoded strings or symbols as a "name" (VAPT,
+          // 2026-11-25). The value itself is never logged.
+          this.logger.warn(
+            `Dropped field "${key}" for session ${chatSessionId}: not a person's name`,
+          );
+          this.internalLog.logCompleted("DATA_FIELD_VALUE_REJECTED", {
+            agentId: session.agentId,
+            sessionId: chatSessionId,
+            organizationId: session.agent.organizationId,
+            metadata: { field: key, type: "NAME", reason: "not_a_person_name" },
+          });
+          continue;
+        }
+        values[key] = name;
+        continue;
+      }
+      values[key] = plain;
     }
+    if (Object.keys(values).length === 0) return "empty";
 
     // Merge over anything captured earlier (latest value wins, e.g. a corrected
     // email), so re-extraction on a resumed conversation never drops fields.
@@ -319,6 +380,16 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     const existing = this.crypto.decryptFieldValues(
       session.collectedData?.data as Record<string, unknown> | null,
     );
+    // A name stored before the NAME check existed may be junk: drop it here so
+    // a re-extraction does not write it back.
+    for (const [key, value] of Object.entries(existing)) {
+      if (
+        typeByKey.get(key) === "NAME" &&
+        (typeof value !== "string" || personName(value) === null)
+      ) {
+        delete existing[key];
+      }
+    }
     const merged = this.crypto.encryptFieldValues({ ...existing, ...values });
 
     // The page where the lead was given (ADR-0020), matched on the RAW
@@ -327,8 +398,11 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     // stays put as the chat grows, and it corrects an earlier fallback guess.
     // A fallback guess only fills an empty slot, so a resumed chat never moves
     // a stored page to wherever the visitor went later.
+    const keptRawValues = Object.fromEntries(
+      Object.entries(rawValues).filter(([key]) => key in values),
+    );
     const found = session.agent.capturePageUrl
-      ? findLeadPageUrl(session.messages, rawValues)
+      ? findLeadPageUrl(session.messages, keptRawValues)
       : null;
     const pageUrl =
       found && (found.matched || !session.collectedData?.pageUrl)
@@ -471,6 +545,29 @@ function valueMatcher(value: unknown): Array<(content: string) => boolean> {
 function toJsonType(type: string): ExtractableField["jsonType"] {
   if (type === "NUMBER") return "number";
   if (type === "BOOLEAN") return "boolean";
-  // STRING, EMAIL, PHONE, DATE all serialise as strings.
+  // STRING, NAME, EMAIL, PHONE, DATE all serialise as strings.
   return "string";
+}
+
+/** Extra extractor guidance for NAME fields, after the operator's own hint. */
+const NAME_FIELD_HINT =
+  "The person's own name only, in letters. Return null if what they gave is not a real name (code, HTML, symbols, numbers).";
+
+/**
+ * Letters in any script (Devanagari keeps its combining marks), joined by
+ * spaces, dots, apostrophes or hyphens: "Rahul Mehta", "राहुल", "A. P. J. Kalam",
+ * "D'Souza", "Anne-Marie". Also the curly apostrophe phones type (’, ʼ), the
+ * Unicode hyphen, and the invisible joiners Malayalam and some Indic and
+ * Persian names need (ZWNJ, ZWJ), but never as the first or last character.
+ */
+const PERSON_NAME = /^[\p{L}\p{M}](?:[\p{L}\p{M} .'’ʼ‐-]|‌|‍)*[\p{L}\p{M}.]$/u;
+
+/**
+ * The value as a person's name with spaces tidied, or null when it is not one
+ * (HTML, encoded strings, digits, symbols, or too short or long to be a name).
+ */
+export function personName(value: string): string | null {
+  const name = value.replace(/\s+/g, " ").trim();
+  if (name.length < 2 || name.length > 80) return null;
+  return PERSON_NAME.test(name) ? name : null;
 }

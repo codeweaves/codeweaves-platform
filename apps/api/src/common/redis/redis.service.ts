@@ -1,11 +1,7 @@
-import {
-  Injectable,
-  OnModuleInit,
-  OnModuleDestroy,
-} from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
-import { AppLogger } from '../logger/app-logger';
+import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import Redis from "ioredis";
+import { AppLogger } from "../logger/app-logger";
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -15,13 +11,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   constructor(private configService: ConfigService) {}
 
   async onModuleInit() {
-    const redisUrl = this.configService.get<string>('REDIS_URL');
+    const redisUrl = this.configService.get<string>("REDIS_URL");
     if (!redisUrl) {
       // Never crash the backend over Redis. It powers only optional, fail-open
       // features (agent cache, opt-in rate limiting) — the app runs fine without it.
       this.log.warn(
-        'onModuleInit',
-        'REDIS_URL not set — cache + rate limiting disabled. Backend continues.',
+        "onModuleInit",
+        "REDIS_URL not set — cache + rate limiting disabled. Backend continues.",
       );
       return;
     }
@@ -36,8 +32,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       retryStrategy: (times: number) => {
         if (times > 3) {
           this.log.warn(
-            'onModuleInit',
-            'Redis unavailable after 3 retries — cache/rate-limiting disabled until it recovers.',
+            "onModuleInit",
+            "Redis unavailable after 3 retries — cache/rate-limiting disabled until it recovers.",
           );
           return null; // stop retrying
         }
@@ -46,22 +42,22 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       lazyConnect: true,
     });
 
-    this.client.on('connect', () => {
-      this.log.info('onModuleInit', 'Redis connection established');
+    this.client.on("connect", () => {
+      this.log.info("onModuleInit", "Redis connection established");
     });
 
-    this.client.on('error', () => {
+    this.client.on("error", () => {
       // Silenced — retryStrategy handles logging; consumers fail open.
     });
 
     try {
       await this.client.connect();
-      this.log.info('onModuleInit', 'RedisService initialized');
+      this.log.info("onModuleInit", "RedisService initialized");
     } catch (err) {
       // Non-fatal: boot MUST NOT depend on Redis being reachable. Commands will
       // fail-fast and consumers fall back to Postgres / allow.
       this.log.warn(
-        'onModuleInit',
+        "onModuleInit",
         `Redis not available at startup — backend continues, features degraded. ${err instanceof Error ? err.message : String(err)}`,
       );
     }
@@ -71,12 +67,12 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (!this.client) return;
     try {
       await this.client.quit();
-      this.log.info('onModuleDestroy', 'Redis connection closed');
+      this.log.info("onModuleDestroy", "Redis connection closed");
     } catch (err) {
       // With enableOfflineQueue=false, quit() rejects when the client never
       // connected. Shutdown must not fail over an already-dead Redis.
       this.log.warn(
-        'onModuleDestroy',
+        "onModuleDestroy",
         `Redis quit failed (already disconnected?) — ${err instanceof Error ? err.message : String(err)}`,
       );
     }
@@ -94,11 +90,21 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     key: string,
     value: string,
     ttlSeconds?: number,
-  ): Promise<'OK' | null> {
+  ): Promise<"OK" | null> {
     if (ttlSeconds !== undefined) {
-      return this.client.set(key, value, 'EX', ttlSeconds);
+      return this.client.set(key, value, "EX", ttlSeconds);
     }
     return this.client.set(key, value);
+  }
+
+  /** First writer wins: true only for the caller that created the key. */
+  async setIfAbsent(
+    key: string,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    const result = await this.client.set(key, value, "EX", ttlSeconds, "NX");
+    return result === "OK";
   }
 
   async del(...keys: string[]): Promise<number> {

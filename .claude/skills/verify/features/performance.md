@@ -29,7 +29,7 @@ Preconditions:
 - **Leak check.** `cw-verify perf widget-leak --cycles 20`, then `--cycles 60`. A leak grows in proportion to cycles; a fixed delta is one-time setup.
 - **Dashboard.** `cw-verify perf page-load --url /dashboard --as owner --runs 5 --wait-text "Verify Chat Bot"`, and `--url /dashboard/inbox --wait-text "All clear"`. The wait text must need data (an agent name, the inbox empty state), not a static heading: `contentReadyMs` is the time until it appears.
 - **Bundle.** `cd apps/widget && bun run check-size`.
-- **Trace.** `cw-verify dashboard login --as owner --page perf`, then `cw-verify browser trace --page perf --url http://localhost:3000/dashboard --path .verify/artifacts/perf/dashboard-owner.trace.json`. Open it in Chrome DevTools > Performance.
+- **Trace.** `cw-verify dashboard login --as owner --page perf`, then `cw-verify browser trace --page perf --url http://localhost:8237/dashboard --path .verify/artifacts/perf/dashboard-owner.trace.json`. Open it in Chrome DevTools > Performance.
 
 ### Baseline, 2026-09-28 (build eec2c77)
 

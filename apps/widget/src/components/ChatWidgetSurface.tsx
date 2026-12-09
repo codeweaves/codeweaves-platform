@@ -36,6 +36,7 @@ import {
   widgetState,
   isLoading,
   isStreaming,
+  replyInFlight,
   isRateLimited,
   error as chatError,
   handoverState,
@@ -60,6 +61,10 @@ import {
 import { BotMessageText } from "./BotMessageText";
 import { FallbackImage } from "./FallbackImage";
 import type { AgentConfig } from "../types";
+import { MAX_CHAT_INPUT_LENGTH } from "@repo/validation/chat-limits";
+
+/** Show the character count once a message is this close to the limit. */
+const COUNTER_FROM = Math.floor(MAX_CHAT_INPUT_LENGTH * 0.9);
 
 export interface ChatWidgetSurfaceProps {
   agentId: string;
@@ -183,6 +188,27 @@ function UserAvatarContent({
   }
 }
 
+function TypingBubble({
+  botMessage,
+}: {
+  botMessage: Record<string, unknown> | undefined;
+}) {
+  return (
+    <div
+      class="cw-typing-bubble"
+      style={{
+        backgroundColor: str(botMessage, "backgroundColor", "#f3f4f6"),
+        color: str(botMessage, "textColor", "#1f2937"),
+        borderRadius: `${num(botMessage, "borderRadius", 14)}px`,
+      }}
+    >
+      <span class="cw-typing-dot" />
+      <span class="cw-typing-dot" />
+      <span class="cw-typing-dot" />
+    </div>
+  );
+}
+
 function formatTimestamp(ts: Date): string {
   const diff = Date.now() - ts.getTime();
   const minutes = Math.floor(diff / 60_000);
@@ -263,6 +289,10 @@ export function ChatWidgetSurface({
   position,
 }: ChatWidgetSurfaceProps) {
   const [inputValue, setInputValue] = useState("");
+  // Counted on the trimmed text, which is what gets sent. A long paste is kept
+  // whole (no maxLength cut) so the visitor can see and shorten it.
+  const inputLength = inputValue.trim().length;
+  const overLimit = inputLength > MAX_CHAT_INPUT_LENGTH;
   const [isInputFocused, setIsInputFocused] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -272,7 +302,9 @@ export function ChatWidgetSurface({
   const msgs = messagesSignal.value;
   const isTyping = showTyping.value;
   const loading = isLoading.value;
-  const streaming = isStreaming.value;
+  // A voice reply never sets isStreaming, and one a closed window asked for may
+  // still be arriving after a reopen: either way the visitor waits for it.
+  const streaming = isStreaming.value || replyInFlight.value;
   const rateLimited = isRateLimited.value;
 
   // Chat actions
@@ -568,6 +600,7 @@ export function ChatWidgetSurface({
 
   const showVoice = voiceEnabled && voiceIsSupported;
   const isVoiceActive = voiceState !== "idle";
+  const micDisabled = voiceState === "idle" && (loading || streaming);
   const chatErrorMsg = chatError.value;
 
   // WCAG 2.4.3: starting a recording swaps the whole input for the recording
@@ -669,7 +702,7 @@ export function ChatWidgetSurface({
 
   const handleSend = useCallback(() => {
     const text = inputValue.trim();
-    if (!text) return;
+    if (!text || text.length > MAX_CHAT_INPUT_LENGTH) return;
     sendMessage(text);
     setInputValue("");
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -1154,7 +1187,9 @@ export function ChatWidgetSurface({
                       class={`cw-message-content flex max-w-[80%] flex-col ${isUser ? "items-end" : "items-start"}`}
                     >
                       <div
-                        class="cw-message-bubble px-3.5 py-2"
+                        // wrap-anywhere: a long unbroken string (Base64, a URL)
+                        // must wrap inside the bubble, not run past its edge.
+                        class="cw-message-bubble px-3.5 py-2 wrap-anywhere"
                         style={{
                           backgroundColor: isUser
                             ? str(userMessage, "backgroundColor", "#3b82f6")
@@ -1240,8 +1275,14 @@ export function ChatWidgetSurface({
                       sendMessage(s);
                       requestAnimationFrame(() => inputRef.current?.focus());
                     }}
-                    class="cw-starter-btn cursor-pointer border border-gray-200 bg-white px-3 py-2 shadow-sm transition-colors hover:bg-gray-50"
+                    class="cw-starter-btn cursor-pointer px-3 py-2"
                     style={{
+                      backgroundColor: str(
+                        botMessage,
+                        "backgroundColor",
+                        "#f3f4f6",
+                      ),
+                      color: str(botMessage, "textColor", "#1f2937"),
                       borderRadius: `${num(botMessage, "borderRadius", 14)}px`,
                       fontSize: "1em",
                     }}
@@ -1273,22 +1314,7 @@ export function ChatWidgetSurface({
                   <BotAvatarContent type={str(botAvatar, "type", "robot")} />
                 </div>
               )}
-              <div
-                class="cw-typing-bubble flex items-center space-x-1 bg-white px-3.5 py-2"
-                style={{
-                  borderRadius: `${num(botMessage, "borderRadius", 14)}px`,
-                }}
-              >
-                <div class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400" />
-                <div
-                  class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                  style={{ animationDelay: "0.1s" }}
-                />
-                <div
-                  class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                  style={{ animationDelay: "0.2s" }}
-                />
-              </div>
+              <TypingBubble botMessage={botMessage} />
             </div>
           )}
 
@@ -1315,22 +1341,7 @@ export function ChatWidgetSurface({
                   <HeadphonesIcon class="h-4 w-4" />
                 </div>
               )}
-              <div
-                class="cw-typing-bubble flex items-center space-x-1 bg-white px-3.5 py-2"
-                style={{
-                  borderRadius: `${num(botMessage, "borderRadius", 14)}px`,
-                }}
-              >
-                <div class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400" />
-                <div
-                  class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                  style={{ animationDelay: "0.1s" }}
-                />
-                <div
-                  class="cw-typing-dot h-2 w-2 animate-bounce rounded-full bg-gray-400"
-                  style={{ animationDelay: "0.2s" }}
-                />
-              </div>
+              <TypingBubble botMessage={botMessage} />
             </div>
           )}
 
@@ -1390,6 +1401,31 @@ export function ChatWidgetSurface({
             >
               <span aria-hidden="true">✕</span>
             </button>
+          </div>
+        )}
+
+        {/* Message length: a grey count near the limit, the red error strip
+            (same look as the chat error above) once it is over. Send is
+            disabled while over, and the text is kept so it can be shortened. */}
+        {inputLength >= COUNTER_FROM && (
+          <div
+            id="cw-input-limit"
+            role={overLimit ? "alert" : undefined}
+            aria-live={overLimit ? undefined : "polite"}
+            class={`cw-input-limit flex items-center gap-2 border-t px-4 py-2 ${
+              overLimit
+                ? "border-red-100 bg-red-50"
+                : "border-gray-100 bg-gray-50"
+            }`}
+          >
+            <p
+              class="cw-input-limit-text flex-1 text-xs"
+              style={{ color: overLimit ? "#991b1b" : "#4b5563" }}
+            >
+              {overLimit
+                ? `Message is too long: ${inputLength.toLocaleString("en-IN")} of ${MAX_CHAT_INPUT_LENGTH.toLocaleString("en-IN")} characters. Please shorten it to send.`
+                : `${inputLength.toLocaleString("en-IN")} of ${MAX_CHAT_INPUT_LENGTH.toLocaleString("en-IN")} characters`}
+            </p>
           </div>
         )}
 
@@ -1529,8 +1565,12 @@ export function ChatWidgetSurface({
                               "Type your message...",
                             )
                       }
-                      // The server rejects longer messages (sendMessageSchema).
-                      maxLength={4000}
+                      aria-invalid={overLimit || undefined}
+                      aria-describedby={
+                        inputLength >= COUNTER_FROM
+                          ? "cw-input-limit"
+                          : undefined
+                      }
                       disabled={
                         loading || streaming || rateLimited || isVoiceActive
                       }
@@ -1556,6 +1596,7 @@ export function ChatWidgetSurface({
                               if (voiceState === "idle") startRecording();
                               else if (voiceState === "playing") stopPlayback();
                             }}
+                            disabled={micDisabled}
                             aria-label={
                               voiceState === "idle"
                                 ? "Start recording"
@@ -1567,6 +1608,7 @@ export function ChatWidgetSurface({
                                 voiceState === "playing"
                                   ? "#F97316"
                                   : undefined,
+                              opacity: micDisabled ? 0.4 : 1,
                             }}
                           >
                             {voiceState === "idle" && (
@@ -1612,6 +1654,7 @@ export function ChatWidgetSurface({
                           onClick={handleSend}
                           disabled={
                             !inputValue.trim() ||
+                            overLimit ||
                             loading ||
                             streaming ||
                             rateLimited ||
@@ -1628,6 +1671,7 @@ export function ChatWidgetSurface({
                             color: str(sendBtn, "iconColor", "#ffffff"),
                             opacity:
                               !inputValue.trim() ||
+                              overLimit ||
                               loading ||
                               streaming ||
                               rateLimited ||

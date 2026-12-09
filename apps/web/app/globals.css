@@ -170,7 +170,8 @@
 }
 .scrollarea.scrolling,
 .scrollarea:hover {
-  scrollbar-color: color-mix(in oklch, var(--foreground) 28%, transparent) transparent; /* Firefox: active state */
+  scrollbar-color: color-mix(in oklch, var(--foreground) 28%, transparent)
+    transparent; /* Firefox: active state */
 }
 
 .scrollarea::-webkit-scrollbar {
@@ -224,7 +225,8 @@
 @supports (-moz-appearance: none) {
   .thin-scroll {
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklch, var(--foreground) 25%, transparent) transparent;
+    scrollbar-color: color-mix(in oklch, var(--foreground) 25%, transparent)
+      transparent;
   }
 }
 
@@ -234,6 +236,66 @@
 }
 .cw-body::-webkit-scrollbar {
   display: none;
+}
+
+/* Conversation starters in the preview. Mirrors the widget's .cw-starter-btn:
+   colours come inline from the bot bubble, border and tint follow the text colour. */
+.cw-starter-btn {
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  transition: box-shadow 150ms ease;
+}
+@media (hover: hover) {
+  .cw-starter-btn:hover {
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.05),
+      inset 0 0 0 999px color-mix(in srgb, currentColor 8%, transparent);
+  }
+}
+.cw-starter-btn:active {
+  box-shadow: inset 0 0 0 999px
+    color-mix(in srgb, currentColor 14%, transparent);
+}
+
+/* Typing indicator in the preview. Mirrors the widget's .cw-typing-bubble:
+   colours come inline from the bot bubble, the dots follow the text colour. */
+.cw-typing-bubble {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 18px 16px;
+}
+.cw-typing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+  animation: cw-typing-wave 1.4s ease-in-out infinite;
+}
+.cw-typing-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.cw-typing-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes cw-typing-wave {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 0.9;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cw-typing-dot {
+    animation: none;
+    opacity: 0.6;
+  }
 }
 
 /* Chat input textarea — scrollbar completely hidden; content still scrolls via wheel/keyboard */

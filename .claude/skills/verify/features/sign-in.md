@@ -22,12 +22,12 @@ Preconditions:
 
 - Baseline from the index. Use the `teammate` user for reset: reset changes the password, and `cw-verify seed` restores it.
 
-- **Gate.** Sign out (see below), then run `cw-verify browser goto http://localhost:3000/dashboard/agents`. Run `cw-verify browser eval --js "location.pathname + location.search"`. Expect `/sign-in?redirect_url=%2Fdashboard%2Fagents`. The form shows heading `Welcome back`, textboxes `Email` and `Password`, link `Forgot password?`, and button `Sign in`.
+- **Gate.** Sign out (see below), then run `cw-verify browser goto http://localhost:8237/dashboard/agents`. Run `cw-verify browser eval --js "location.pathname + location.search"`. Expect `/sign-in?redirect_url=%2Fdashboard%2Fagents`. The form shows heading `Welcome back`, textboxes `Email` and `Password`, link `Forgot password?`, and button `Sign in`.
 - **Sign in with return.** On that page, run `browser fill --label Email --value <email>`, `browser fill --label Password --value <password> --secret`, then `browser click --role button --name "Sign in"`. Then run `browser wait --url /dashboard/agents`. Credentials are in `.verify/credentials.json` under `users.<role>`.
 - **Sign in, fast path.** Run `cw-verify dashboard login --as owner|teammate|superadmin`. It starts signed out, fills the same form, and fails unless Clerk reports the expected email.
 - **Sign out.** Run `browser click --role button --name "Account menu"`, then `browser click --role menuitem --name "Log Out"`. Run `browser wait --url /sign-in`. `browser eval --js "window.Clerk?.user?.id ?? 'signed-out'"` returns `signed-out`.
 - **Reset password.**
-  1. Run `browser goto http://localhost:3000/reset-password` and wait for heading `Reset password`.
+  1. Run `browser goto http://localhost:8237/reset-password` and wait for heading `Reset password`.
   2. Fill `Email` with the teammate email, then click `Send reset code`.
   3. Fill `One-time code` with `424242`. Fill `New password` and `Confirm new password` with the same new value (`--secret`). Click `Set new password`.
   4. Run `browser wait --url reset=1` and `browser wait --text "Your password was updated"`.

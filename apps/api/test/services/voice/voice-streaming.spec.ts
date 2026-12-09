@@ -182,6 +182,239 @@ describe("VoiceService - streamingTTS", () => {
     });
   });
 
+  describe("stop speaking (the visitor left mid-reply)", () => {
+    const stopAfterFirstSentence = (stop: AbortController) =>
+      async function* (): AsyncGenerator<TokenStreamChunk> {
+        yield { type: "item", content: "Namaste, how are you? " };
+        stop.abort();
+        yield { type: "item", content: "I can help today." };
+      };
+
+    it("synthesises nothing more on the session but still returns the whole reply", async () => {
+      const sarvam = allProviders[1]!;
+      const synthesize = jest.fn(async function* () {
+        yield {
+          audio: Buffer.from("pcm"),
+          audioFormat: "audio/pcm; rate=24000",
+          latencyMs: 5,
+          isFinal: true,
+          provider: "sarvam",
+        };
+      });
+      sarvam.openSynthesisSession = jest.fn().mockResolvedValue({
+        provider: "sarvam",
+        synthesize,
+        close: jest.fn().mockResolvedValue(undefined),
+      });
+      const stop = new AbortController();
+
+      const chunks = await collectChunks(
+        service.streamingTTS(
+          stopAfterFirstSentence(stop)(),
+          "hi",
+          "agent-1",
+          voiceConfigSchema.parse({ ttsStreaming: true }),
+          undefined,
+          stop.signal,
+        ),
+      );
+
+      expect(synthesize).toHaveBeenCalledTimes(1);
+      expect(sarvam.synthesize).not.toHaveBeenCalled();
+      expect(chunks.some((c) => c.type === "error")).toBe(false);
+      expect(chunks.at(-1)).toEqual(
+        expect.objectContaining({
+          type: "end",
+          fullText: "Namaste, how are you? I can help today.",
+        }),
+      );
+    });
+
+    it("stops waiting on a sentence's audio once the visitor leaves", async () => {
+      const sarvam = allProviders[1]!;
+      let release!: () => void;
+      const closed = new Promise<void>((resolve) => (release = resolve));
+      const close = jest.fn(() => {
+        release();
+        return Promise.resolve();
+      });
+      sarvam.openSynthesisSession = jest.fn().mockResolvedValue({
+        provider: "sarvam",
+        async *synthesize() {
+          yield {
+            audio: Buffer.from("pcm"),
+            audioFormat: "audio/pcm; rate=24000",
+            latencyMs: 5,
+            isFinal: false,
+            provider: "sarvam",
+          };
+          // Sarvam stalls: the rest of this sentence's audio never comes.
+          await closed;
+        },
+        close,
+      });
+      const stop = new AbortController();
+      async function* tokens(): AsyncGenerator<TokenStreamChunk> {
+        yield {
+          type: "item",
+          content: "Namaste, how are you? I can help today.",
+        };
+      }
+
+      const chunks: VoiceStreamChunk[] = [];
+      for await (const chunk of service.streamingTTS(
+        tokens(),
+        "hi",
+        "agent-1",
+        voiceConfigSchema.parse({ ttsStreaming: true }),
+        undefined,
+        stop.signal,
+      )) {
+        chunks.push(chunk);
+        if (chunk.type === "audio" && chunk.audio) stop.abort();
+      }
+
+      expect(close).toHaveBeenCalled();
+      expect(sarvam.synthesize).not.toHaveBeenCalled();
+      expect(chunks.at(-1)).toEqual(
+        expect.objectContaining({
+          type: "end",
+          fullText: "Namaste, how are you? I can help today.",
+        }),
+      );
+    });
+
+    it("starts no more per-sentence TTS calls but still returns the whole reply", async () => {
+      const sarvam = allProviders[1]!;
+      const stop = new AbortController();
+
+      const chunks = await collectChunks(
+        service.streamingTTS(
+          stopAfterFirstSentence(stop)(),
+          "hi",
+          "agent-1",
+          voiceConfigSchema.parse({ ttsStreaming: false }),
+          undefined,
+          stop.signal,
+        ),
+      );
+
+      expect(sarvam.synthesize).toHaveBeenCalledTimes(1);
+      expect(chunks.some((c) => c.type === "error")).toBe(false);
+      expect(chunks.at(-1)).toEqual(
+        expect.objectContaining({
+          type: "end",
+          fullText: "Namaste, how are you? I can help today.",
+        }),
+      );
+    });
+  });
+
+  describe("persistent TTS session", () => {
+    const pcmSession = () => ({
+      provider: "sarvam",
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      async *synthesize(_text: string) {
+        yield {
+          audio: Buffer.from("pcm"),
+          audioFormat: "audio/pcm; rate=24000",
+          latencyMs: 5,
+          isFinal: true,
+          provider: "sarvam",
+        };
+      },
+      close: jest.fn().mockResolvedValue(undefined),
+    });
+
+    it("reads the LLM stream while the session is still opening", async () => {
+      const sarvam = allProviders[1]!;
+      const session = pcmSession();
+      let openSession!: (s: typeof session) => void;
+      sarvam.openSynthesisSession = jest.fn(
+        () => new Promise((resolve) => (openSession = resolve)),
+      ) as unknown as VoiceProvider["openSynthesisSession"];
+
+      let llmRead = false;
+      async function* llm(): AsyncGenerator<TokenStreamChunk> {
+        llmRead = true;
+        yield { type: "item", content: "Namaste, how can I help?" };
+      }
+
+      const done = collectChunks(
+        service.streamingTTS(
+          llm(),
+          "hi",
+          "agent-1",
+          voiceConfigSchema.parse({ ttsStreaming: true }),
+        ),
+      );
+      await new Promise((r) => setImmediate(r));
+
+      expect(llmRead).toBe(true);
+      openSession(session);
+      const chunks = await done;
+      expect(
+        chunks.some((c) => c.type === "audio" && c.ttsProtocol === "websocket"),
+      ).toBe(true);
+      expect(session.close).toHaveBeenCalled();
+    });
+
+    it("ends the turn without waiting for a session that is still opening", async () => {
+      const sarvam = allProviders[1]!;
+      const session = pcmSession();
+      let openSession!: (s: typeof session) => void;
+      sarvam.openSynthesisSession = jest.fn(
+        () => new Promise((resolve) => (openSession = resolve)),
+      ) as unknown as VoiceProvider["openSynthesisSession"];
+
+      // eslint-disable-next-line require-yield
+      async function* failingLlm(): AsyncGenerator<TokenStreamChunk> {
+        throw new Error("llm failed");
+      }
+
+      await expect(
+        collectChunks(
+          service.streamingTTS(
+            failingLlm(),
+            "hi",
+            "agent-1",
+            voiceConfigSchema.parse({ ttsStreaming: true }),
+          ),
+        ),
+      ).rejects.toThrow("llm failed");
+      expect(session.close).not.toHaveBeenCalled();
+
+      openSession(session);
+      await new Promise((r) => setImmediate(r));
+      expect(session.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("speaks every sentence through batch TTS when the session fails to open", async () => {
+      const sarvam = allProviders[1]!;
+      sarvam.openSynthesisSession = jest
+        .fn()
+        .mockRejectedValue(new Error("ws handshake failed"));
+
+      const chunks = await collectChunks(
+        service.streamingTTS(
+          createTokenStream(["Namaste, how are you? ", "I can help today."]),
+          "hi",
+          "agent-1",
+          voiceConfigSchema.parse({ ttsStreaming: true }),
+        ),
+      );
+
+      expect(sarvam.synthesize).toHaveBeenCalledTimes(2);
+      expect(
+        chunks.filter((c) => c.type === "audio" && c.ttsProtocol === "http"),
+      ).toHaveLength(2);
+      expect(chunks.some((c) => c.type === "error")).toBe(false);
+      expect(chunks.at(-1)).toEqual(
+        expect.objectContaining({ type: "end", totalSentences: 2 }),
+      );
+    });
+  });
+
   it("should yield 2 audio chunks + end chunk for 2 sentences", async () => {
     // "Hello there. How are you?" — two sentences
     const tokens = [

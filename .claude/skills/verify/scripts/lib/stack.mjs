@@ -8,6 +8,7 @@ import {
   ARTIFACTS,
   CREDS_FILE,
   CliError,
+  API_PORT,
   ENTRY,
   HOST_PORT,
   LOG_DIR,
@@ -18,6 +19,8 @@ import {
   REPO,
   STATE_FILE,
   URLS,
+  WEB_PORT,
+  WIDGET_PORT,
   readJson,
   writeJson,
 } from './core.mjs';
@@ -32,39 +35,70 @@ import {
   waitFor,
 } from './proc.mjs';
 
+// Each app learns the verify ports from env, so its own .env files stay on the
+// everyday ports and are never edited.
+const API_ENV = {
+  PORT: String(API_PORT),
+  CORS_ORIGIN: URLS.web,
+  DASHBOARD_URL: URLS.web,
+  // Keep verification off Upstash: the local Docker Redis serves this run.
+  REDIS_URL: 'redis://localhost:6379',
+};
+const WEB_ENV = { NEXT_PUBLIC_API_URL: URLS.apiRoot, NEXT_PUBLIC_WIDGET_URL: URLS.widget };
+const WIDGET_ENV = { VITE_API_BASE_URL: URLS.apiRoot };
+
 const API = {
   cwd: 'apps/api',
   cmd: ['bun', 'run', 'dev'],
-  port: 3001,
+  port: API_PORT,
   ready: `${URLS.apiRoot}/health`,
-  // Keep verification off Upstash: the local Docker Redis serves this run.
-  env: { REDIS_URL: 'redis://localhost:6379' },
+  env: API_ENV,
 };
 
 // Services `stack up` starts. Each is stopped by its recorded pid, never by name.
 // dev: hot-reloading servers, for driving features while code changes.
 // prod: the built dashboard (`next start`) and the built widget bundle served by
 // the host page, for performance numbers. Dev-mode timings are not the product's.
+// web runs `next` directly: its `dev` script pins --port 3000.
 export const MODES = {
   dev: {
     api: API,
-    web: { cwd: 'apps/web', cmd: ['bun', 'run', 'dev'], port: 3000, ready: `${URLS.web}/sign-in` },
-    widget: { cwd: 'apps/widget', cmd: ['bun', 'run', 'dev'], port: 5173, ready: `${URLS.widget}/src/main.tsx` },
+    web: {
+      cwd: 'apps/web',
+      cmd: ['bun', 'run', 'next', 'dev', '--port', String(WEB_PORT)],
+      port: WEB_PORT,
+      ready: `${URLS.web}/sign-in`,
+      env: { ...WEB_ENV, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --max-old-space-size=4096`.trim() },
+    },
+    widget: {
+      cwd: 'apps/widget',
+      cmd: ['bun', 'run', 'dev', '--port', String(WIDGET_PORT), '--strictPort'],
+      port: WIDGET_PORT,
+      ready: `${URLS.widget}/src/main.tsx`,
+      env: WIDGET_ENV,
+    },
     host: { internal: true, port: HOST_PORT, ready: `${URLS.host}/health`, args: [] },
   },
   prod: {
     // The compiled API (`nest build` output), run without the file watcher.
     api: { ...API, cmd: ['bun', 'run', 'start:prod'] },
-    web: { cwd: 'apps/web', cmd: ['bun', 'run', 'start'], port: 3000, ready: `${URLS.web}/sign-in` },
+    web: {
+      cwd: 'apps/web',
+      cmd: ['bun', 'run', 'next', 'start', '--port', String(WEB_PORT)],
+      port: WEB_PORT,
+      ready: `${URLS.web}/sign-in`,
+      env: WEB_ENV,
+    },
     host: { internal: true, port: HOST_PORT, ready: `${URLS.host}/widget.js`, args: ['--prod'] },
   },
 };
 
 // The builds prod mode needs before it starts anything.
+// Next and Vite inline the public URLs at build time, so builds get the same env.
 const PROD_BUILDS = [
-  { name: 'api', cwd: 'apps/api' },
-  { name: 'web', cwd: 'apps/web' },
-  { name: 'widget', cwd: 'apps/widget' },
+  { name: 'api', cwd: 'apps/api', env: {} },
+  { name: 'web', cwd: 'apps/web', env: WEB_ENV },
+  { name: 'widget', cwd: 'apps/widget', env: WIDGET_ENV },
 ];
 
 export function modeInfo() {
@@ -92,6 +126,7 @@ function build(target) {
   try {
     const output = execFileSync('bun', ['run', 'build'], {
       cwd: join(REPO, target.cwd),
+      env: { ...process.env, ...target.env },
       encoding: 'utf8',
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -21,6 +21,7 @@ import type {
   WhatsappWebhookPayload,
 } from "./interfaces/whatsapp.interfaces";
 import { WhatsappConfigService } from "./whatsapp-config.service";
+import { WhatsappInboundDedupService } from "./whatsapp-inbound-dedup.service";
 import { WhatsappInboundService } from "./whatsapp-inbound.service";
 import { WhatsappUsageService } from "./whatsapp-usage.service";
 
@@ -35,9 +36,8 @@ import { WhatsappUsageService } from "./whatsapp-usage.service";
  * Flow: verify X-Hub-Signature-256 on the RAW body → ACK 200 immediately →
  * process inline in the background. We ACK first (before processing) so Meta
  * gets its fast 200 and never retries — which is what keeps duplicate
- * deliveries away now that there's no BullMQ jobId to dedupe on. A short
- * in-memory ring of seen message ids guards against the rare genuine duplicate
- * within this instance. No Redis, no queue.
+ * deliveries away now that there's no BullMQ jobId to dedupe on. The rare
+ * genuine duplicate is dropped by WhatsappInboundDedupService. No queue.
  */
 @ApiTags("WhatsApp Webhook")
 @Public()
@@ -45,20 +45,12 @@ import { WhatsappUsageService } from "./whatsapp-usage.service";
 export class WhatsappWebhookController {
   private readonly log = new AppLogger(WhatsappWebhookController.name);
 
-  /**
-   * Recently-processed inbound message ids (wamid), for best-effort dedup of
-   * the rare duplicate webhook delivery. Per-instance only — acceptable because
-   * fast ACK already prevents Meta retries; if true cross-instance dedup is ever
-   * needed, add a unique index on the inbound message id at persistence time.
-   */
-  private readonly seenMessageIds = new Set<string>();
-  private static readonly SEEN_CAP = 1000;
-
   constructor(
     private readonly config: WhatsappConfigService,
     private readonly inbound: WhatsappInboundService,
     private readonly whatsappLog: WhatsappEventLogger,
     private readonly usage: WhatsappUsageService,
+    private readonly dedup: WhatsappInboundDedupService,
   ) {}
 
   /** GET verification handshake — Meta calls this once when you register the webhook. */
@@ -141,19 +133,11 @@ export class WhatsappWebhookController {
     // sent, so nothing here adds webhook latency. Errors are swallowed-and-logged
     // (WhatsappInboundService already best-effort replies to the user on failure).
     for (const job of jobs) {
-      if (!this.markSeen(job.messageId)) {
-        this.log.debug("receive", "duplicate WhatsApp delivery — skipping", {
+      void this.handleOnce(job).catch((err: unknown) =>
+        this.log.error("receive", "inbound processing failed", err, {
           messageId: job.messageId,
-        });
-        continue;
-      }
-      void this.inbound
-        .handleInbound(job)
-        .catch((err: unknown) =>
-          this.log.error("receive", "inbound processing failed", err, {
-            messageId: job.messageId,
-          }),
-        );
+        }),
+      );
     }
 
     // Status webhooks carry Meta's per-message charge.
@@ -170,23 +154,14 @@ export class WhatsappWebhookController {
     return res;
   }
 
-  /**
-   * Best-effort dedup: returns `true` the first time a message id is seen (i.e.
-   * "process it"), `false` for a repeat. Bounded so the Set can't grow without
-   * limit — when full, we drop the oldest half (insertion-ordered).
-   */
-  private markSeen(messageId: string): boolean {
-    if (this.seenMessageIds.has(messageId)) return false;
-    this.seenMessageIds.add(messageId);
-    if (this.seenMessageIds.size > WhatsappWebhookController.SEEN_CAP) {
-      const iterator = this.seenMessageIds.values();
-      const toDrop = Math.floor(WhatsappWebhookController.SEEN_CAP / 2);
-      for (let i = 0; i < toDrop; i++) {
-        const oldest = iterator.next().value;
-        if (oldest !== undefined) this.seenMessageIds.delete(oldest);
-      }
+  private async handleOnce(job: WhatsappInboundJob): Promise<void> {
+    if (!(await this.dedup.isFirstDelivery(job.messageId))) {
+      this.log.debug("receive", "duplicate WhatsApp delivery — skipping", {
+        messageId: job.messageId,
+      });
+      return;
     }
-    return true;
+    await this.inbound.handleInbound(job);
   }
 
   /** Verify X-Hub-Signature-256: HMAC-SHA256(rawBody, appSecret), constant-time. */

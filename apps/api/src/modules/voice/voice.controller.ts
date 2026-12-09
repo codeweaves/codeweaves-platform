@@ -117,6 +117,22 @@ export class VoiceController {
       res.status(HttpStatus.BAD_REQUEST);
       return audioValidationError;
     }
+    // The reply only streams as NDJSON. Refused here, before any read or any
+    // audio leaves for (billed) speech-to-text.
+    if (!req.headers["accept"]?.includes("application/x-ndjson")) {
+      this.log.warn(
+        "voiceConversation",
+        "client does not accept application/x-ndjson",
+        { publicAgentId: dto.agentId },
+      );
+      res.status(HttpStatus.NOT_ACCEPTABLE);
+      return {
+        error: true,
+        errorCode: voiceErrorCodes.PROVIDER_UNAVAILABLE,
+        message:
+          "Voice conversation requires a streaming-capable client (Accept: application/x-ndjson).",
+      };
+    }
 
     // Resolve publicId → internal UUID (widget sends publicId, not UUID)
     const agent = await this.chatService.resolveAgent(dto.agentId);
@@ -167,17 +183,24 @@ export class VoiceController {
       };
     }
 
-    // Consent gate BEFORE speech-to-text, on every turn. STT sends the
-    // visitor's audio to a third-party provider before the session gate in
-    // ChatService runs, and a client-sent sessionId proves nothing (it can be
-    // stale, expired by a withdrawal, or made up), so no turn is exempt.
-    const blocked = await this.consentBlock(
-      resolvedAgentId,
-      dto.source ?? "WIDGET",
-      visitor,
-      res,
-    );
-    if (blocked) return blocked;
+    // The consent gate and the two reads the turn needs later run
+    // concurrently; the gate is still settled before any audio leaves for
+    // speech-to-text.
+    const [consentRefusal, fullAgent, voiceConfig] = await Promise.all([
+      // Consent gate on every turn: STT sends the visitor's audio to a
+      // third-party provider before the session gate in ChatService runs, and
+      // a client-sent sessionId proves nothing (it can be stale, expired by a
+      // withdrawal, or made up), so no turn is exempt.
+      this.consentRefusal(resolvedAgentId, dto.source ?? "WIDGET", visitor),
+      // ChatService.resolveAgent returns a stripped projection; the
+      // orchestrator needs the full record (systemPrompt, aiConfig).
+      this.prisma.agent.findUniqueOrThrow({ where: { id: resolvedAgentId } }),
+      // Also warms the cache that transcribe() reads the STT routing from.
+      this.voiceConfigOrDefault(resolvedAgentId),
+    ]);
+    if (consentRefusal) {
+      return this.consentRequiredResponse(consentRefusal, res);
+    }
 
     const startTime = Date.now();
 
@@ -249,6 +272,16 @@ export class VoiceController {
           agentId: resolvedAgentId,
           detectedLanguage: sttResult.detectedLanguage,
         });
+        this.voiceLog.logNoSpeech({
+          agentId: resolvedAgentId,
+          sessionId: dto.sessionId,
+          visitorId: visitor.visitorId,
+          provider: sttResult.provider,
+          detectedLanguage: sttResult.detectedLanguage,
+          languageConfidence: sttResult.confidence,
+          audioBytes: audioFile.buffer.length,
+          durationMs: dto.durationMs,
+        });
         res.status(HttpStatus.UNPROCESSABLE_ENTITY);
         return {
           error: true,
@@ -256,49 +289,6 @@ export class VoiceController {
           message:
             "We couldn't make that out. Please try again from a quieter spot.",
         };
-      }
-
-      // Streaming-only path. Clients MUST send Accept: application/x-ndjson.
-      // Every voice consumer uses streaming exclusively.
-      const clientAcceptsNdjson = req.headers["accept"]?.includes(
-        "application/x-ndjson",
-      );
-      if (!clientAcceptsNdjson) {
-        this.log.warn(
-          "voiceConversation",
-          "client does not accept application/x-ndjson",
-          {
-            agentId: resolvedAgentId,
-          },
-        );
-        res.status(HttpStatus.NOT_ACCEPTABLE);
-        return {
-          error: true,
-          errorCode: voiceErrorCodes.PROVIDER_UNAVAILABLE,
-          message:
-            "Voice conversation requires a streaming-capable client (Accept: application/x-ndjson).",
-        };
-      }
-
-      // ChatService.resolveAgent returns a stripped projection; the orchestrator
-      // needs the full record (systemPrompt, aiConfig). Cheap PK lookup.
-      const fullAgent = await this.prisma.agent.findUniqueOrThrow({
-        where: { id: resolvedAgentId },
-      });
-
-      let voiceConfig: VoiceConfigDto;
-      try {
-        voiceConfig = await this.voiceService.getVoiceConfig(resolvedAgentId);
-      } catch (error) {
-        this.log.warn(
-          "voiceConversation",
-          "failed to fetch voice config — defaulting to TTS enabled",
-          {
-            agentId: resolvedAgentId,
-            error: error instanceof Error ? error.message : "unknown",
-          },
-        );
-        voiceConfig = { ttsEnabled: true } as VoiceConfigDto;
       }
 
       // DirectChatService → voice adapter → VoiceService.streamingTTS pipeline.
@@ -540,6 +530,22 @@ export class VoiceController {
     visitor: VisitorIdentity,
     recordStt: (chatSessionId: string | null) => void,
   ): Promise<void> {
+    // `closed`: the response can no longer be written (the visitor left, or a
+    // watchdog ended it). `stopSpeaking` ends speech synthesis once nobody is
+    // listening; the reply text still finishes and is saved. Set up before the
+    // first await, and checked against a response already gone, so a visitor
+    // who leaves during transcription is noticed too.
+    let closed = false;
+    let visitorLeft = false;
+    const stopSpeaking = new AbortController();
+    const onVisitorGone = () => {
+      if (!closed) visitorLeft = true;
+      closed = true;
+      stopSpeaking.abort();
+    };
+    if (res.destroyed) onVisitorGone();
+    else res.on("close", onVisitorGone);
+
     // Resolve session for message storage
     const session = await this.chatService.resolveOrCreateSession(
       resolvedAgentId,
@@ -648,8 +654,8 @@ export class VoiceController {
       );
     }
 
-    // Client disconnect handling
-    let closed = false;
+    // Stops the LLM. Fires only on a watchdog: a visitor who leaves mid-reply
+    // still gets the whole reply saved.
     const abortController = new AbortController();
 
     // Stream watchdogs.
@@ -687,22 +693,25 @@ export class VoiceController {
     };
     let streamProgressed = false;
     const failStream = (reason: "first-chunk" | "idle" | "total") => {
-      if (closed) return;
       this.log.warn("handleStreamingVoice", "voice stream timed out", {
         agentId: resolvedAgentId,
         sessionId: session.sessionId,
         reason,
         elapsedMs: Date.now() - startTime,
+        clientDisconnected: visitorLeft,
       });
-      const timeoutChunk = {
-        type: "error" as const,
-        errorCode: voiceErrorCodes.PROVIDER_TIMEOUT,
-        message: "Voice stream timeout — response took too long",
-      };
-      res.write(JSON.stringify(timeoutChunk) + "\n");
-      res.end();
-      closed = true;
+      if (!closed) {
+        const timeoutChunk = {
+          type: "error" as const,
+          errorCode: voiceErrorCodes.PROVIDER_TIMEOUT,
+          message: "Voice stream timeout — response took too long",
+        };
+        res.write(JSON.stringify(timeoutChunk) + "\n");
+        res.end();
+        closed = true;
+      }
       abortController.abort();
+      stopSpeaking.abort();
       clearStreamTimers();
     };
     totalTimer = setTimeout(
@@ -710,7 +719,6 @@ export class VoiceController {
       VOICE_STREAM_MAX_TOTAL_MS,
     );
     const armIdleTimeout = () => {
-      if (closed) return;
       if (idleTimer) clearTimeout(idleTimer);
       // Capture the reason at arm time — by the time the timer fires,
       // streamProgressed may have flipped for a LATER re-arm, not this one.
@@ -721,14 +729,6 @@ export class VoiceController {
       idleTimer = setTimeout(() => failStream(reason), windowMs);
     };
     armIdleTimeout();
-
-    // Visitor closed the tab / aborted the fetch — stop synthesising and drop the
-    // watchdogs so nothing is left holding this request's closure.
-    res.on("close", () => {
-      closed = true;
-      abortController.abort();
-      clearStreamTimers();
-    });
 
     // Build the token stream from the LLM. DirectChatService chunks are adapted
     // to TokenStreamChunk so the downstream voice pipeline is unchanged.
@@ -784,10 +784,11 @@ export class VoiceController {
           chatSessionId: session.id,
           channel: "VOICE",
         },
+        stopSpeaking.signal,
       );
 
       for await (const chunk of voiceStream) {
-        if (closed) break;
+        if (abortController.signal.aborted) break;
 
         if (chunk.type === "audio") {
           // Emoji-only chunks carry display text but no audio (stripped from TTS,
@@ -852,14 +853,18 @@ export class VoiceController {
             message: chunk.message,
           });
         }
-        res.write(JSON.stringify(chunk) + "\n");
-        // Progress — the stream is alive, so push the deadline back out. From
-        // here on the tighter mid-stream idle window applies.
+        // Progress: the pipeline is alive, so push the deadline back out. From
+        // here on the tighter mid-stream idle window applies. Counted whether or
+        // not the visitor is still there, so a stall after they left cannot
+        // hold the request open until the total ceiling.
         streamProgressed = true;
         armIdleTimeout();
+        if (closed) continue;
+        res.write(JSON.stringify(chunk) + "\n");
       }
     } catch (error) {
-      if (!closed) {
+      // A watchdog abort was already logged by failStream.
+      if (!abortController.signal.aborted) {
         this.log.error(
           "handleStreamingVoice",
           "streaming voice pipeline failed",
@@ -867,6 +872,7 @@ export class VoiceController {
           {
             agentId: resolvedAgentId,
             sessionId: session.sessionId,
+            clientDisconnected: visitorLeft,
           },
         );
         this.voiceLog.logException({
@@ -882,6 +888,8 @@ export class VoiceController {
           operation: "tts",
           errorType: "streaming_voice_failure",
         });
+      }
+      if (!closed) {
         const errorChunk = {
           type: "error" as const,
           errorCode: voiceErrorCodes.PROVIDER_UNAVAILABLE,
@@ -904,6 +912,7 @@ export class VoiceController {
       }
       if (!closed) {
         res.end();
+        closed = true;
       }
     }
 
@@ -1006,7 +1015,7 @@ export class VoiceController {
         {
           agentId: resolvedAgentId,
           sessionId: session.sessionId,
-          clientAborted: closed,
+          clientAborted: visitorLeft,
           totalSentences,
           totalLatencyMs: metadata.totalLatencyMs,
         },
@@ -1015,9 +1024,9 @@ export class VoiceController {
         agentId: resolvedAgentId,
         sessionId: session.sessionId,
         visitorId: visitor.visitorId,
-        clientAborted: closed,
+        clientAborted: visitorLeft,
         latencyMs: metadata.totalLatencyMs,
-        reason: closed ? "client_disconnected" : "empty_reply",
+        reason: abortController.signal.aborted ? "timeout" : "empty_reply",
       });
     } else {
       this.log.info("handleStreamingVoice", "voice reply streamed", {
@@ -1041,6 +1050,8 @@ export class VoiceController {
           model: llmMetadata.model,
           totalSentences,
           replyChars: fullText.length,
+          // The reply was finished and saved, but the visitor had left.
+          ...(visitorLeft ? { clientDisconnected: true } : {}),
         },
       });
     }
@@ -1108,6 +1119,16 @@ export class VoiceController {
     visitor: VisitorIdentity,
     res: Response,
   ): Promise<{ error: true; errorCode: string; message: string } | null> {
+    const refusal = await this.consentRefusal(agentId, source, visitor);
+    return refusal ? this.consentRequiredResponse(refusal, res) : null;
+  }
+
+  /** The consent gate's refusal, or null when this visitor may proceed. */
+  private async consentRefusal(
+    agentId: string,
+    source: "DEMO" | "WIDGET" | "WHATSAPP",
+    visitor: VisitorIdentity,
+  ): Promise<ConsentRequiredException | null> {
     try {
       await this.consentService.assertConsented(
         agentId,
@@ -1117,20 +1138,43 @@ export class VoiceController {
       return null;
     } catch (error) {
       if (!(error instanceof ConsentRequiredException)) throw error;
-      res.status(HttpStatus.FORBIDDEN);
-      const body = error.getResponse() as {
-        notice?: unknown;
-        noticeHash?: unknown;
-      };
-      return {
-        error: true,
-        errorCode: CONSENT_REQUIRED_CODE,
-        message: error.message,
-        // The live notice, so the widget can show it (see ConsentRequiredException).
-        ...(body.notice
-          ? { notice: body.notice, noticeHash: body.noticeHash }
-          : {}),
-      };
+      return error;
+    }
+  }
+
+  private consentRequiredResponse(
+    refusal: ConsentRequiredException,
+    res: Response,
+  ): { error: true; errorCode: string; message: string } {
+    res.status(HttpStatus.FORBIDDEN);
+    const body = refusal.getResponse() as {
+      notice?: unknown;
+      noticeHash?: unknown;
+    };
+    return {
+      error: true,
+      errorCode: CONSENT_REQUIRED_CODE,
+      message: refusal.message,
+      // The live notice, so the widget can show it (see ConsentRequiredException).
+      ...(body.notice
+        ? { notice: body.notice, noticeHash: body.noticeHash }
+        : {}),
+    };
+  }
+
+  private async voiceConfigOrDefault(agentId: string): Promise<VoiceConfigDto> {
+    try {
+      return await this.voiceService.getVoiceConfig(agentId);
+    } catch (error) {
+      this.log.warn(
+        "voiceConversation",
+        "failed to fetch voice config — defaulting to TTS enabled",
+        {
+          agentId,
+          error: error instanceof Error ? error.message : "unknown",
+        },
+      );
+      return { ttsEnabled: true } as VoiceConfigDto;
     }
   }
 

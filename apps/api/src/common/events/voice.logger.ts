@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { TracerService } from '../tracer/tracer.service';
+import { Injectable } from "@nestjs/common";
+import { TracerService } from "../tracer/tracer.service";
 
 /**
  * VOICE-channel events (public voice conversation endpoint). STT/TTS provider
@@ -16,9 +16,9 @@ export class VoiceEventLogger {
     metadata?: Record<string, unknown>;
   }): void {
     void this.tracer.logEvent({
-      channel: 'VOICE',
-      eventName: 'VOICE_CONVERSATION_RECEIVED',
-      direction: 'INBOUND',
+      channel: "VOICE",
+      eventName: "VOICE_CONVERSATION_RECEIVED",
+      direction: "INBOUND",
       agentId: d.agentId,
       sessionId: d.sessionId,
       visitorId: d.visitorId,
@@ -34,9 +34,9 @@ export class VoiceEventLogger {
     metadata?: Record<string, unknown>;
   }): void {
     void this.tracer.logEvent({
-      channel: 'VOICE',
-      eventName: 'VOICE_REPLY_SENT',
-      direction: 'OUTBOUND',
+      channel: "VOICE",
+      eventName: "VOICE_REPLY_SENT",
+      direction: "OUTBOUND",
       agentId: d.agentId,
       sessionId: d.sessionId,
       visitorId: d.visitorId,
@@ -52,14 +52,15 @@ export class VoiceEventLogger {
     error: unknown;
   }): void {
     void this.tracer.logEvent({
-      channel: 'VOICE',
-      eventName: 'VOICE_CONVERSATION_EXCEPTION',
-      direction: 'INBOUND',
+      channel: "VOICE",
+      eventName: "VOICE_CONVERSATION_EXCEPTION",
+      direction: "INBOUND",
       agentId: d.agentId,
       sessionId: d.sessionId,
       visitorId: d.visitorId,
       success: false,
-      errorMessage: d.error instanceof Error ? d.error.message : String(d.error),
+      errorMessage:
+        d.error instanceof Error ? d.error.message : String(d.error),
     });
   }
 
@@ -79,15 +80,53 @@ export class VoiceEventLogger {
     error: unknown;
   }): void {
     void this.tracer.logEvent({
-      channel: 'VOICE',
-      eventName: 'VOICE_STT_FAILED',
-      direction: 'INBOUND',
+      channel: "VOICE",
+      eventName: "VOICE_STT_FAILED",
+      direction: "INBOUND",
       agentId: d.agentId,
       sessionId: d.sessionId,
       visitorId: d.visitorId,
       success: false,
-      errorMessage: d.error instanceof Error ? d.error.message : String(d.error),
+      errorMessage:
+        d.error instanceof Error ? d.error.message : String(d.error),
       metadata: { provider: d.provider, errorCode: d.errorCode },
+    });
+  }
+
+  /**
+   * Speech-to-text succeeded but heard no words (silence, noise, or speech the
+   * provider could not make out), so the turn ended with NO_SPEECH_DETECTED and
+   * nothing was saved to the conversation. The STT call was still billed. A low
+   * `languageConfidence` with an unexpected `detectedLanguage` usually means
+   * silence or noise.
+   */
+  logNoSpeech(d: {
+    agentId: string;
+    sessionId?: string;
+    visitorId?: string;
+    provider?: string;
+    detectedLanguage?: string;
+    languageConfidence?: number;
+    audioBytes?: number;
+    durationMs?: number;
+  }): void {
+    void this.tracer.logEvent({
+      channel: "VOICE",
+      eventName: "VOICE_NO_SPEECH_DETECTED",
+      direction: "INBOUND",
+      agentId: d.agentId,
+      sessionId: d.sessionId,
+      visitorId: d.visitorId,
+      responseStatus: 422,
+      success: false,
+      errorMessage: "no speech detected",
+      metadata: {
+        provider: d.provider,
+        detectedLanguage: d.detectedLanguage,
+        languageConfidence: d.languageConfidence,
+        audioBytes: d.audioBytes,
+        durationMs: d.durationMs,
+      },
     });
   }
 
@@ -108,9 +147,9 @@ export class VoiceEventLogger {
     message?: string;
   }): void {
     void this.tracer.logEvent({
-      channel: 'VOICE',
-      eventName: 'VOICE_TTS_SENTENCE_FAILED',
-      direction: 'OUTBOUND',
+      channel: "VOICE",
+      eventName: "VOICE_TTS_SENTENCE_FAILED",
+      direction: "OUTBOUND",
       agentId: d.agentId,
       sessionId: d.sessionId,
       visitorId: d.visitorId,
@@ -136,9 +175,9 @@ export class VoiceEventLogger {
     reason?: string;
   }): void {
     void this.tracer.logEvent({
-      channel: 'VOICE',
-      eventName: 'VOICE_STREAM_FAILED',
-      direction: 'OUTBOUND',
+      channel: "VOICE",
+      eventName: "VOICE_STREAM_FAILED",
+      direction: "OUTBOUND",
       agentId: d.agentId,
       sessionId: d.sessionId,
       visitorId: d.visitorId,

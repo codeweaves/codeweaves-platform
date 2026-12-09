@@ -245,12 +245,20 @@ export class PublicChatController {
     // D3: Capture timestamp AFTER rate limit check so latency metrics reflect only AI pipeline
     const backendReceivedAt = new Date();
 
+    // `closed`: nothing more can be written (the visitor left, or the timeout
+    // ended the response). The LLM is aborted only by the timeout, so a visitor
+    // who leaves mid-reply (closed the widget or the tab) still gets the whole
+    // reply saved. A response already gone (the visitor left during the rate
+    // limit check) never fires "close" again, so it is checked once here.
     let closed = false;
+    let visitorLeft = false;
     const abortController = new AbortController();
-    res.on("close", () => {
+    const onVisitorGone = () => {
+      if (!closed) visitorLeft = true;
       closed = true;
-      abortController.abort();
-    });
+    };
+    if (res.destroyed) onVisitorGone();
+    else res.on("close", onVisitorGone);
 
     const timeout = setTimeout(() => {
       if (!closed) {
@@ -259,8 +267,8 @@ export class PublicChatController {
         );
         res.end();
         closed = true;
-        abortController.abort();
       }
+      abortController.abort();
     }, STREAM_TIMEOUT_MS);
 
     // Internal agent UUID once resolved — so the catch's exception event uses the
@@ -351,7 +359,10 @@ export class PublicChatController {
       // matching the dev test endpoint's pattern. Saves the awaited Supabase
       // round-trip (~300-500ms) before the orchestrator starts.
       const userMessageId = randomUUID();
-      void this.chatService
+      // Settles (never rejects) once the visitor's message is written. The
+      // reply is saved after it: an instant reply (a guardrail block) would
+      // otherwise be written first and show above the question.
+      const userMessageSaved = this.chatService
         .saveUserMessage(
           session,
           dto.chatInput,
@@ -460,16 +471,18 @@ export class PublicChatController {
       });
 
       for await (const chunk of directStream) {
-        if (closed) break;
+        if (abortController.signal.aborted) break;
         if (chunk.type === "text-delta" && chunk.content) {
           const now = Date.now();
           if (firstTokenTime === null) firstTokenTime = now;
           lastTokenTime = now;
           chunkCount++;
           fullResponse += chunk.content;
-          res.write(
-            `data: ${JSON.stringify({ type: "chunk", content: chunk.content })}\n\n`,
-          );
+          if (!closed) {
+            res.write(
+              `data: ${JSON.stringify({ type: "chunk", content: chunk.content })}\n\n`,
+            );
+          }
         } else if (chunk.type === "finish") {
           finishPayload = {
             traceId: chunk.result.traceId,
@@ -550,8 +563,9 @@ export class PublicChatController {
         void this.handoverService.publishBotTurn(handoverCtx);
       }
 
-      // P2: Send done event even when fullResponse is empty.
-      if (!closed) {
+      // P2: Send done event even when fullResponse is empty. A reply the
+      // timeout cut short is not saved; one the visitor left behind is.
+      if (!abortController.signal.aborted) {
         // Pre-generate the assistant message UUID so we can (a) send the
         // client the `done` event with a real messageId immediately, and
         // (b) fire-and-forget the DB writes. Previously the SSE connection
@@ -577,15 +591,17 @@ export class PublicChatController {
           delete publicMetadata[internalField];
         }
 
-        res.write(
-          `data: ${JSON.stringify({
-            type: "done",
-            sessionId: session.sessionId,
-            messageId: assistantMessageId,
-            metadata: publicMetadata,
-            handoverState: clientHandoverState,
-          })}\n\n`,
-        );
+        if (!closed) {
+          res.write(
+            `data: ${JSON.stringify({
+              type: "done",
+              sessionId: session.sessionId,
+              messageId: assistantMessageId,
+              metadata: publicMetadata,
+              handoverState: clientHandoverState,
+            })}\n\n`,
+          );
+        }
 
         this.log.info("stream", `reply sent agent=${agent.id}`, {
           sessionId: session.sessionId,
@@ -600,19 +616,25 @@ export class PublicChatController {
           visitorId: visitor.visitorId,
           response: { chars: fullResponse.length },
           latencyMs: metadata.responseLatencyMs,
-          metadata: metadata as unknown as Record<string, unknown>,
+          metadata: {
+            ...(metadata as unknown as Record<string, unknown>),
+            // The reply was finished and saved, but the visitor had left.
+            ...(visitorLeft ? { clientDisconnected: true } : {}),
+          },
         });
 
         // Persist in the background. Errors log but don't leak to the user
         // (the response is already closed at this point). If the write fails,
         // the trace + pino logs still have the response so analytics isn't
-        // blind.
-        void this.chatService
-          .saveAssistantMessage(
-            session,
-            fullResponse,
-            metadata,
-            assistantMessageId,
+        // blind. Written after the visitor's message, so it sorts after it.
+        void userMessageSaved
+          .then(() =>
+            this.chatService.saveAssistantMessage(
+              session,
+              fullResponse,
+              metadata,
+              assistantMessageId,
+            ),
           )
           .catch((err) => {
             this.log.warn(

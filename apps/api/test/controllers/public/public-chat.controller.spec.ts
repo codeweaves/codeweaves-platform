@@ -438,6 +438,37 @@ describe("PublicChatController", () => {
       );
     });
 
+    it("saves the reply only after the visitor's message, so the transcript keeps its order", async () => {
+      // An instant reply (a guardrail block) finishes before the visitor's
+      // message clears PII redaction. Saved in parallel, the reply got the
+      // earlier timestamp and showed above the question in the Inbox.
+      setupStreamingMocks();
+      let finishUserSave!: () => void;
+      mockChatService.saveUserMessage.mockReturnValue(
+        new Promise((resolve) => {
+          finishUserSave = () => resolve({ id: "user-msg-id" });
+        }),
+      );
+
+      await controller.stream(dto, createMockRequest(), createMockResponse());
+      await new Promise((r) => setImmediate(r));
+      expect(mockChatService.saveAssistantMessage).not.toHaveBeenCalled();
+
+      finishUserSave();
+      await new Promise((r) => setImmediate(r));
+      expect(mockChatService.saveAssistantMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("still saves the reply when saving the visitor's message fails", async () => {
+      setupStreamingMocks();
+      mockChatService.saveUserMessage.mockRejectedValue(new Error("db down"));
+
+      await controller.stream(dto, createMockRequest(), createMockResponse());
+      await new Promise((r) => setImmediate(r));
+
+      expect(mockChatService.saveAssistantMessage).toHaveBeenCalledTimes(1);
+    });
+
     it("should send done event even when the stream yields no text (P2)", async () => {
       setupStreamingMocks({ chunks: [finishChunk] });
       const req = createMockRequest();
@@ -709,50 +740,78 @@ describe("PublicChatController", () => {
       expect(res.end).toHaveBeenCalled();
     });
 
-    it("should stop streaming on client disconnect", async () => {
+    it("finishes and saves the whole reply when the visitor disconnects mid-reply", async () => {
       primeAgentAndSession();
-
-      let yieldCount = 0;
-      const mockGenerator = {
-        [Symbol.asyncIterator]() {
-          return this;
-        },
-        async next() {
-          yieldCount++;
-          if (yieldCount === 1)
-            return {
-              value: { type: "text-delta", content: "Hello" },
-              done: false,
-            };
-          if (yieldCount === 2)
-            return {
-              value: { type: "text-delta", content: " again" },
-              done: false,
-            };
-          return { value: undefined, done: true };
-        },
-        async return() {
-          return { value: undefined, done: true };
-        },
+      mockDirectChatService.stream.mockReturnValue(
+        createMockGenerator([
+          { type: "text-delta", content: "Hello" },
+          { type: "text-delta", content: " again" },
+          finishChunk,
+        ]),
+      );
+      const widgetLog = controller["widgetLog"] as unknown as {
+        logReplySent: jest.Mock;
       };
-      mockDirectChatService.stream.mockReturnValue(mockGenerator);
 
-      const req = createMockRequest();
       const res = createMockResponse();
-
-      const originalWrite = res.write as jest.Mock;
-      originalWrite.mockImplementation((data: string) => {
+      (res.write as jest.Mock).mockImplementation((data: string) => {
         res._written.push(data);
         if (data.includes('"type":"chunk"')) {
-          const closeListeners = res._listeners["close"] || [];
-          closeListeners.forEach((cb) => cb());
+          (res._listeners["close"] || []).forEach((cb) => cb());
         }
       });
 
-      await controller.stream(dto, req, res);
+      await controller.stream(dto, createMockRequest(), res);
+      await new Promise((r) => setImmediate(r));
 
+      const llmSignal = mockDirectChatService.stream.mock.calls[0][0]
+        .abortSignal as AbortSignal;
+      expect(llmSignal.aborted).toBe(false);
+      // Nothing is written to a visitor who has gone.
       expect(parseEvents(res, "chunk")).toHaveLength(1);
       expect(parseEvents(res, "done")).toHaveLength(0);
+      expect(res.end).not.toHaveBeenCalled();
+      expect(mockChatService.saveAssistantMessage).toHaveBeenCalledWith(
+        mockSession,
+        "Hello again",
+        expect.any(Object),
+        expect.any(String),
+      );
+      expect(widgetLog.logReplySent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ clientDisconnected: true }),
+        }),
+      );
+    });
+
+    it("notices a visitor who left before the reply started and still saves it", async () => {
+      primeAgentAndSession();
+      mockDirectChatService.stream.mockReturnValue(
+        createMockGenerator([
+          { type: "text-delta", content: "Hello again" },
+          finishChunk,
+        ]),
+      );
+      const widgetLog = controller["widgetLog"] as unknown as {
+        logReplySent: jest.Mock;
+      };
+      const res = Object.assign(createMockResponse(), { destroyed: true });
+
+      await controller.stream(dto, createMockRequest(), res);
+      await new Promise((r) => setImmediate(r));
+
+      expect(parseEvents(res, "chunk")).toHaveLength(0);
+      expect(mockChatService.saveAssistantMessage).toHaveBeenCalledWith(
+        mockSession,
+        "Hello again",
+        expect.any(Object),
+        expect.any(String),
+      );
+      expect(widgetLog.logReplySent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ clientDisconnected: true }),
+        }),
+      );
     });
 
     it("should send timeout error event after 30s", async () => {

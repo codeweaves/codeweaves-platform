@@ -21,7 +21,7 @@ Preconditions:
 
 - Baseline from the index. Change only the `editor` agent ("Verify Editor Bot"). Finish with `Reset to Defaults` and `cw-verify seed`.
 
-- **Open.** As `owner`, run `browser goto http://localhost:3000/dashboard/agents/<agents.editor.id>`, then `browser wait --text "Live Preview"`.
+- **Open.** As `owner`, run `browser goto http://localhost:8237/dashboard/agents/<agents.editor.id>`, then `browser wait --text "Live Preview"`.
 - **Nav per role.** Snapshot the nav buttons:
   - `owner`: General, Appearance, Chat Interface, Behavior, Voice, Prompt, Classification, Human Handover, Privacy Notice
   - `superadmin`: all 13, which adds Data Capture, Integration, WhatsApp and Branding
