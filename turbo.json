@@ -4,6 +4,7 @@
   "globalPassThroughEnv": ["NEXT_RUNTIME"],
   "globalEnv": [
     "DATABASE_URL",
+    "DATABASE_POOL_MAX",
     "DIRECT_URL",
     "AUTH0_DOMAIN",
     "AUTH0_AUDIENCE",

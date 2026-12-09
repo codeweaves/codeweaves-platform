@@ -21,9 +21,13 @@ import { Agent, fetch as undiciFetch } from "undici";
  *                                   without leaking idle sockets.
  *   - keepAliveMaxTimeout: 5min  — upper ceiling per RFC 9110; the upstream
  *                                   may close sooner (Cloudflare ~100s).
- *   - connections: 32            — max concurrent sockets per origin; plenty
- *                                   for a single-container API, way under
- *                                   LLM provider per-IP limits.
+ *   - connections: 128           — max concurrent sockets per origin. One
+ *                                   streaming reply holds one socket, so this
+ *                                   must stay above the number of requests one
+ *                                   instance serves at once (Cloud Run default
+ *                                   80). Below that, replies queue here for a
+ *                                   socket while the instance still looks free
+ *                                   to the autoscaler.
  *   - pipelining: 1              — disabled; LLM streaming responses aren't
  *                                   pipeline-safe (long-lived SSE/chunked).
  *
@@ -32,7 +36,7 @@ import { Agent, fetch as undiciFetch } from "undici";
 const aiDispatcher = new Agent({
   keepAliveTimeout: 30_000,
   keepAliveMaxTimeout: 300_000,
-  connections: 32,
+  connections: 128,
   pipelining: 1,
 });
 
