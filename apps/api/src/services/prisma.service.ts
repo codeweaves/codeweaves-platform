@@ -1,6 +1,11 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  OnModuleDestroy,
+} from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 
 /**
  * Why a heartbeat:
@@ -20,18 +25,38 @@ import { PrismaPg } from '@prisma/adapter-pg';
  */
 const HEARTBEAT_INTERVAL_MS = 20_000;
 
+/**
+ * Connections this API instance may hold open to Postgres. Every instance
+ * takes this many from the database's own connection limit, so the value is
+ * set per environment: instances x pool must stay under that limit.
+ */
+const DEFAULT_DATABASE_POOL_MAX = 10;
+
+export function databasePoolMax(configured: string | undefined): number {
+  const parsed = Number(configured);
+  return Number.isInteger(parsed) && parsed > 0
+    ? parsed
+    : DEFAULT_DATABASE_POOL_MAX;
+}
+
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService
+  extends PrismaClient
+  implements OnModuleInit, OnModuleDestroy
+{
   private readonly logger = new Logger(PrismaService.name);
   private heartbeatInterval: NodeJS.Timeout | null = null;
 
   constructor() {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) {
-      throw new Error('DATABASE_URL environment variable is not configured');
+      throw new Error("DATABASE_URL environment variable is not configured");
     }
 
-    const adapter = new PrismaPg({ connectionString });
+    const adapter = new PrismaPg({
+      connectionString,
+      max: databasePoolMax(process.env.DATABASE_POOL_MAX),
+    });
     super({ adapter });
   }
 
