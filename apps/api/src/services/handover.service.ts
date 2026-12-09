@@ -757,18 +757,19 @@ export class HandoverService {
   ): Promise<{ resolved: number }> {
     const minutes = idleMinutes ?? this.resolveIdleMinutes();
     const cutoff = new Date(Date.now() - minutes * 60 * 1000);
+    const idleInHandover = {
+      handoverState: { in: ["REQUESTED", "ACTIVE_HUMAN"] },
+      // Idle = quiet for `idleMinutes`. Sessions with no messages yet (e.g. a
+      // cold "talk to a human" button click) have a null lastMessageAt, so
+      // fall back to createdAt — otherwise they'd stay stuck in REQUESTED
+      // forever, never swept.
+      OR: [
+        { lastMessageAt: { lte: cutoff } },
+        { lastMessageAt: null, createdAt: { lte: cutoff } },
+      ],
+    } satisfies Prisma.ChatSessionWhereInput;
     const stale = await this.prisma.chatSession.findMany({
-      where: {
-        handoverState: { in: ["REQUESTED", "ACTIVE_HUMAN"] },
-        // Idle = quiet for `idleMinutes`. Sessions with no messages yet (e.g. a
-        // cold "talk to a human" button click) have a null lastMessageAt, so
-        // fall back to createdAt — otherwise they'd stay stuck in REQUESTED
-        // forever, never swept.
-        OR: [
-          { lastMessageAt: { lte: cutoff } },
-          { lastMessageAt: null, createdAt: { lte: cutoff } },
-        ],
-      },
+      where: idleInHandover,
       select: {
         id: true,
         sessionId: true,
@@ -782,13 +783,18 @@ export class HandoverService {
     let resolved = 0;
     for (const s of stale) {
       try {
-        // Close the history cycle FIRST (while still non-NONE) so a concurrent
-        // re-escalation can't open a cycle this close would grab. Best-effort.
-        await this.recordHandoverResolved(s.id, "AUTO_INACTIVE");
-        await this.prisma.chatSession.update({
-          where: { id: s.id },
+        // Read the open cycle while the session is still non-NONE, so the
+        // close below can't grab a cycle that a re-escalation opens later.
+        const openCycleId = await this.findOpenCycleId(s.id);
+        // The list above is a snapshot. Another API instance may have swept
+        // this chat, a teammate may have resolved it, or the visitor may have
+        // written again. Only the write that still matches resolves it.
+        const { count } = await this.prisma.chatSession.updateMany({
+          where: { id: s.id, ...idleInHandover },
           data: { handoverState: "NONE", handoverResolvedAt: new Date() },
         });
+        if (count === 0) continue;
+        await this.closeCycle(openCycleId, "AUTO_INACTIVE");
         await this.insertSystemMessage(
           s,
           "Auto-resolved (inactive). AI resumed",
@@ -1020,26 +1026,42 @@ export class HandoverService {
     sessionDbId: string,
     resolution: HandoverResolution,
   ): Promise<void> {
+    await this.closeCycle(await this.findOpenCycleId(sessionDbId), resolution);
+  }
+
+  /** Best-effort: a history failure never blocks the handover itself. */
+  private async findOpenCycleId(sessionDbId: string): Promise<string | null> {
     try {
       const open = await this.prisma.handoverEvent.findFirst({
         where: { chatSessionId: sessionDbId, resolvedAt: null },
         orderBy: { requestedAt: "desc" },
         select: { id: true },
       });
-      if (!open) return;
+      return open?.id ?? null;
+    } catch (err) {
+      this.log.warn("findOpenCycleId", "history read failed (ignored)", {
+        sessionDbId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  }
+
+  private async closeCycle(
+    cycleId: string | null,
+    resolution: HandoverResolution,
+  ): Promise<void> {
+    if (!cycleId) return;
+    try {
       await this.prisma.handoverEvent.update({
-        where: { id: open.id },
+        where: { id: cycleId },
         data: { resolvedAt: new Date(), resolution },
       });
     } catch (err) {
-      this.log.warn(
-        "recordHandoverResolved",
-        "history write failed (ignored)",
-        {
-          sessionDbId,
-          err: err instanceof Error ? err.message : String(err),
-        },
-      );
+      this.log.warn("closeCycle", "history write failed (ignored)", {
+        cycleId,
+        err: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 }

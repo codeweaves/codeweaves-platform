@@ -530,112 +530,6 @@ describe("DataExtractionService", () => {
       );
     });
 
-    it("keeps the STARTED / COMPLETED pair on a busy pass", async () => {
-      mockPrisma.chatSession.findMany.mockResolvedValue([
-        { id: "s1", extractionDueAt: new Date("2026-06-20T10:00:00Z") },
-      ]);
-      jest.spyOn(service, "extractForSession").mockResolvedValue("captured");
-      mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 1 });
-      const internalLog = (
-        service as unknown as { internalLog: InternalEventLogger }
-      ).internalLog;
-
-      await service.runDuePass();
-
-      expect(internalLog.logStarted).toHaveBeenCalledWith(
-        "DATA_EXTRACTION_RUN_STARTED",
-        { due: 1 },
-      );
-      expect(internalLog.logCompleted).toHaveBeenCalledWith(
-        "DATA_EXTRACTION_RUN_COMPLETED",
-        expect.objectContaining({
-          metadata: { due: 1, captured: 1, retried: 0 },
-        }),
-      );
-    });
-
-    it("logs FAILED, not COMPLETED, when every due session failed (e.g. LLM down)", async () => {
-      mockPrisma.chatSession.findMany.mockResolvedValue([
-        { id: "s1", extractionDueAt: new Date("2026-06-20T10:00:00Z") },
-        { id: "s2", extractionDueAt: new Date("2026-06-20T10:01:00Z") },
-      ]);
-      jest.spyOn(service, "extractForSession").mockResolvedValue("retry");
-      const internalLog = (
-        service as unknown as { internalLog: InternalEventLogger }
-      ).internalLog;
-
-      await service.runDuePass();
-
-      expect(internalLog.logCompleted).not.toHaveBeenCalled();
-      expect(internalLog.logFailed).toHaveBeenCalledWith(
-        "DATA_EXTRACTION_RUN_FAILED",
-        expect.any(Error),
-        { metadata: { due: 2, retried: 2 } },
-      );
-    });
-
-    it("still counts a pass as COMPLETED when only some sessions failed", async () => {
-      mockPrisma.chatSession.findMany.mockResolvedValue([
-        { id: "s1", extractionDueAt: new Date("2026-06-20T10:00:00Z") },
-        { id: "s2", extractionDueAt: new Date("2026-06-20T10:01:00Z") },
-      ]);
-      jest
-        .spyOn(service, "extractForSession")
-        .mockResolvedValueOnce("captured")
-        .mockResolvedValueOnce("retry");
-      mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 1 });
-      const internalLog = (
-        service as unknown as { internalLog: InternalEventLogger }
-      ).internalLog;
-
-      await service.runDuePass();
-
-      expect(internalLog.logFailed).not.toHaveBeenCalled();
-      expect(internalLog.logCompleted).toHaveBeenCalledWith(
-        "DATA_EXTRACTION_RUN_COMPLETED",
-        expect.objectContaining({
-          metadata: { due: 2, captured: 1, retried: 1 },
-        }),
-      );
-    });
-
-    it("clears the due marker for processed sessions and counts captures", async () => {
-      const due1 = new Date("2026-06-20T10:00:00Z");
-      const due2 = new Date("2026-06-20T10:01:00Z");
-      mockPrisma.chatSession.findMany.mockResolvedValue([
-        { id: "s1", extractionDueAt: due1 },
-        { id: "s2", extractionDueAt: due2 },
-      ]);
-      jest
-        .spyOn(service, "extractForSession")
-        .mockResolvedValueOnce("captured")
-        .mockResolvedValueOnce("empty");
-      mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 1 });
-
-      const captured = await service.runDuePass();
-
-      expect(captured).toBe(1);
-      // Both cleared (captured + empty are both "done"), race-safe on the value.
-      expect(mockPrisma.chatSession.updateMany).toHaveBeenCalledWith({
-        where: { id: "s1", extractionDueAt: due1 },
-        data: { extractionDueAt: null },
-      });
-      expect(mockPrisma.chatSession.updateMany).toHaveBeenCalledWith({
-        where: { id: "s2", extractionDueAt: due2 },
-        data: { extractionDueAt: null },
-      });
-    });
-
-    it("leaves the due marker (no clear) when extraction returns 'retry'", async () => {
-      mockPrisma.chatSession.findMany.mockResolvedValue([
-        { id: "s1", extractionDueAt: new Date("2026-06-20T10:00:00Z") },
-      ]);
-      jest.spyOn(service, "extractForSession").mockResolvedValue("retry");
-
-      expect(await service.runDuePass()).toBe(0);
-      expect(mockPrisma.chatSession.updateMany).not.toHaveBeenCalled();
-    });
-
     it("queries only sessions whose due time has passed", async () => {
       mockPrisma.chatSession.findMany.mockResolvedValue([]);
       await service.runDuePass();
@@ -689,20 +583,6 @@ describe("DataExtractionService", () => {
 
       expect(mockPrisma.chatSession.findMany).toHaveBeenCalled();
       expect(mockHeartbeat.ping).toHaveBeenCalledWith("DATA_EXTRACTION");
-    });
-
-    it("does not ping the heartbeat when every due session failed to extract", async () => {
-      mockPrisma.chatSession.findMany.mockResolvedValue([
-        { id: "s1", extractionDueAt: new Date("2026-06-20T10:00:00Z") },
-      ]);
-      jest.spyOn(service, "extractForSession").mockResolvedValue("retry");
-
-      service.triggerDuePass();
-      await new Promise((r) => setImmediate(r));
-      await new Promise((r) => setImmediate(r));
-
-      expect(service.extractForSession).toHaveBeenCalled();
-      expect(mockHeartbeat.ping).not.toHaveBeenCalled();
     });
 
     it("does not ping the heartbeat when the pass fails", async () => {

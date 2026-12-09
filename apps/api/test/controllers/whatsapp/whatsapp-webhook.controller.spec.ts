@@ -2,6 +2,8 @@ import { createHmac } from "node:crypto";
 import type { Request, Response } from "express";
 
 import type { WhatsappConfigService } from "../../../src/modules/whatsapp/whatsapp-config.service";
+import { WhatsappInboundDedupService } from "../../../src/modules/whatsapp/whatsapp-inbound-dedup.service";
+import type { RedisService } from "../../../src/common/redis/redis.service";
 import type { WhatsappInboundService } from "../../../src/modules/whatsapp/whatsapp-inbound.service";
 import type { WhatsappEventLogger } from "../../../src/common/events/whatsapp.logger";
 import type { WhatsappUsageService } from "../../../src/modules/whatsapp/whatsapp-usage.service";
@@ -62,6 +64,18 @@ function buildPayload(messageId = "wamid.in") {
   };
 }
 
+/** One Redis, as every API instance sees it. */
+function sharedRedis() {
+  const keys = new Set<string>();
+  return {
+    setIfAbsent: async (key: string) => {
+      if (keys.has(key)) return false;
+      keys.add(key);
+      return true;
+    },
+  } as unknown as RedisService;
+}
+
 describe("WhatsappWebhookController", () => {
   let config: { isConfigured: boolean; appSecret: string; verifyToken: string };
   let inbound: { handleInbound: jest.Mock };
@@ -71,6 +85,15 @@ describe("WhatsappWebhookController", () => {
   };
   let usage: { recordStatuses: jest.Mock };
   let controller: WhatsappWebhookController;
+  let redis: RedisService;
+  const controllerOnNewInstance = () =>
+    new WhatsappWebhookController(
+      config as unknown as WhatsappConfigService,
+      inbound as unknown as WhatsappInboundService,
+      whatsappLog as unknown as WhatsappEventLogger,
+      usage as unknown as WhatsappUsageService,
+      new WhatsappInboundDedupService(redis),
+    );
 
   beforeEach(() => {
     config = {
@@ -84,12 +107,8 @@ describe("WhatsappWebhookController", () => {
       logWebhookRejected: jest.fn(),
     };
     usage = { recordStatuses: jest.fn().mockResolvedValue(undefined) };
-    controller = new WhatsappWebhookController(
-      config as unknown as WhatsappConfigService,
-      inbound as unknown as WhatsappInboundService,
-      whatsappLog as unknown as WhatsappEventLogger,
-      usage as unknown as WhatsappUsageService,
-    );
+    redis = sharedRedis();
+    controller = controllerOnNewInstance();
   });
 
   describe("verify (GET handshake)", () => {
@@ -248,7 +267,23 @@ describe("WhatsappWebhookController", () => {
       );
       await flush();
 
-      // Same wamid twice → handled once (in-memory dedup).
+      expect(inbound.handleInbound).toHaveBeenCalledTimes(1);
+    });
+
+    it("handles a message once when the repeat delivery reaches another API instance", async () => {
+      const otherInstance = controllerOnNewInstance();
+
+      await controller.receive(
+        signedReq(buildPayload("wamid.dup")),
+        makeRes().res,
+      );
+      await flush();
+      await otherInstance.receive(
+        signedReq(buildPayload("wamid.dup")),
+        makeRes().res,
+      );
+      await flush();
+
       expect(inbound.handleInbound).toHaveBeenCalledTimes(1);
     });
 

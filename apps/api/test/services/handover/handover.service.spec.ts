@@ -1026,12 +1026,12 @@ describe("HandoverService", () => {
           agent: { organizationId: orgId },
         },
       ]);
-      mockPrisma.chatSession.update.mockResolvedValue({});
+      mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 1 });
 
       const res = await service.sweepIdleHandovers(20);
 
       expect(res.resolved).toBe(1);
-      expect(mockPrisma.chatSession.update).toHaveBeenCalledWith(
+      expect(mockPrisma.chatSession.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             handoverState: "NONE",
@@ -1053,7 +1053,52 @@ describe("HandoverService", () => {
       mockPrisma.chatSession.findMany.mockResolvedValue([]);
       const res = await service.sweepIdleHandovers(20);
       expect(res.resolved).toBe(0);
-      expect(mockPrisma.chatSession.update).not.toHaveBeenCalled();
+      expect(mockPrisma.chatSession.updateMany).not.toHaveBeenCalled();
+    });
+
+    describe("when the chat changed after the sweep listed it", () => {
+      // Another API instance swept it first, a teammate resolved it, or the
+      // visitor wrote again: the conditional write then matches no row.
+      beforeEach(() => {
+        mockPrisma.chatSession.findMany.mockResolvedValue([
+          {
+            id: "sess-db",
+            sessionId: "sess-pub",
+            agent: { organizationId: orgId },
+          },
+        ]);
+        mockPrisma.handoverEvent.findFirst.mockResolvedValue({ id: "he-1" });
+        mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 0 });
+      });
+
+      it("resolves it only if it is still in handover and still idle", async () => {
+        await service.sweepIdleHandovers(20);
+
+        const { where } = mockPrisma.chatSession.updateMany.mock.calls[0][0];
+        expect(where.id).toBe("sess-db");
+        expect(where.handoverState).toEqual({
+          in: ["REQUESTED", "ACTIVE_HUMAN"],
+        });
+        expect(where.OR).toEqual([
+          { lastMessageAt: { lte: expect.any(Date) } },
+          { lastMessageAt: null, createdAt: { lte: expect.any(Date) } },
+        ]);
+      });
+
+      it('posts no second "Auto-resolved" message and counts nothing', async () => {
+        const res = await service.sweepIdleHandovers(20);
+
+        expect(res.resolved).toBe(0);
+        expect(mockPrisma.chatMessage.create).not.toHaveBeenCalled();
+        expect(mockRealtime.emitHandover).not.toHaveBeenCalled();
+        expect(mockRealtime.emitMessage).not.toHaveBeenCalled();
+      });
+
+      it("leaves the handover history cycle open", async () => {
+        await service.sweepIdleHandovers(20);
+
+        expect(mockPrisma.handoverEvent.update).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -1149,7 +1194,7 @@ describe("HandoverService", () => {
       mockPrisma.chatSession.findMany.mockResolvedValue([
         { id: "s1", sessionId: "p1", agent: { organizationId: orgId } },
       ]);
-      mockPrisma.chatSession.update.mockResolvedValue({});
+      mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 1 });
       mockPrisma.handoverEvent.findFirst.mockResolvedValue({ id: "he-9" });
       await service.sweepIdleHandovers(20);
       expect(mockPrisma.handoverEvent.update).toHaveBeenCalledWith({
