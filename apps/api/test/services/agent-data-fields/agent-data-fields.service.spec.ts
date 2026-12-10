@@ -258,6 +258,39 @@ describe("AgentDataFieldsService", () => {
       expect(result.rows).toHaveLength(1);
     });
 
+    it("masks bank account and date of birth values for display, keeping other values readable", async () => {
+      mockPrisma.$queryRaw.mockResolvedValue([
+        { key: "bank_account" },
+        { key: "dob" },
+        { key: "full_name" },
+      ]);
+      mockPrisma.agentDataField.findMany.mockResolvedValue([
+        { key: "bank_account", label: "Bank Account Number" },
+        { key: "dob", label: "Date of birth" },
+        { key: "full_name", label: "Full name" },
+      ]);
+      mockPrisma.collectedData.findMany.mockResolvedValue([
+        {
+          chatSessionId: "s1",
+          data: {
+            bank_account: "123456789012",
+            dob: "15/08/1990",
+            full_name: "Priya Sharma",
+          },
+          extractedAt: new Date(),
+          pageUrl: null,
+        },
+      ]);
+
+      const result = await service.getCollectedDataView(agentId, adminUser);
+
+      expect(result.rows[0]!.data).toEqual({
+        bank_account: "****9012",
+        dob: "**/**/1990",
+        full_name: "Priya Sharma",
+      });
+    });
+
     it("clamps page size to the max and paginates (skip = (page-1)*limit)", async () => {
       await service.getCollectedDataView(agentId, adminUser, 2, 99999);
       expect(mockPrisma.collectedData.findMany).toHaveBeenCalledWith(

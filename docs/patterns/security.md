@@ -47,3 +47,7 @@ ADR-0018. Code: `apps/api/src/modules/guardrails/`, called from `DirectChatServi
 The widget sends the page only when the switch is on (`agent.capturePageUrl` in the widget config), and cleans it first with the same function, imported from `@repo/validation/page-url` (`currentPageUrl` in `apps/widget/src/utils/url.ts`). So when the switch is off, the page never leaves the browser, and private parts never leave it at all.
 
 The request field (`pageUrlInputSchema`) turns a bad value into "no page" instead of rejecting the message. The dashboard (`PageUrlCell` in `collected-data-view.tsx`) parses the value again and renders a link only for `http`/`https`, with `rel="noopener noreferrer"`.
+
+## Collected Data display masking
+
+**Rule.** The Collected Data table never shows a full sensitive identifier. `getCollectedDataView` decrypts each value and passes it through `maskFieldValueForDisplay` (`modules/pii/mask-pii.ts`), which uses the same recognizers as the transcript and the logs, with the field label as the context words. Bank account, PAN and IFSC show as `****` plus the last 4 characters. A date of birth shows as `**/**/YYYY` (year only). Hard-drop categories keep their drop mask. Name, email and phone stay readable, as in ADR-0005. The CSV export is not masked: it is the audited path (`COLLECTED_DATA_EXPORTED` audit log) for a customer to get its full lead data.

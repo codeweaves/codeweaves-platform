@@ -1,4 +1,8 @@
-import { maskPiiDeep, maskPiiText } from "../../../src/modules/pii/mask-pii";
+import {
+  maskFieldValueForDisplay,
+  maskPiiDeep,
+  maskPiiText,
+} from "../../../src/modules/pii/mask-pii";
 
 // Verhoeff-valid test Aadhaar and a Luhn-valid test card (not real people).
 const AADHAAR = "234123412346";
@@ -120,5 +124,54 @@ describe("maskPiiDeep against prototype pollution", () => {
     expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
     expect(Object.keys(out)).toEqual(["note"]);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});
+
+describe("maskFieldValueForDisplay", () => {
+  it("keeps only the last 4 digits of a bank account, using the field label as context", () => {
+    expect(
+      maskFieldValueForDisplay("Bank Account Number", "123456789012"),
+    ).toBe("****9012");
+  });
+
+  it("hides the day and month of a date of birth and keeps the year", () => {
+    expect(maskFieldValueForDisplay("Date of birth", "15/08/1990")).toBe(
+      "**/**/1990",
+    );
+    expect(maskFieldValueForDisplay("DOB", "1990-08-15")).toBe("**/**/1990");
+  });
+
+  it("hides a date of birth whole when it has no 4-digit year", () => {
+    expect(maskFieldValueForDisplay("Date of birth", "15/08/90")).toBe(
+      "**/**/****",
+    );
+  });
+
+  it("keeps the last 4 characters of a PAN", () => {
+    expect(maskFieldValueForDisplay("PAN", "ABCPI1234K")).toBe("****234K");
+  });
+
+  it("leaves names, emails, phones and ordinary text readable", () => {
+    expect(maskFieldValueForDisplay("Full name", "Priya Sharma")).toBe(
+      "Priya Sharma",
+    );
+    expect(
+      maskFieldValueForDisplay("Work email", "priya.sharma@example.com"),
+    ).toBe("priya.sharma@example.com");
+    expect(maskFieldValueForDisplay("Phone", "9876543210")).toBe("9876543210");
+    expect(maskFieldValueForDisplay("Interest", "demo on 15/08/2026")).toBe(
+      "demo on 15/08/2026",
+    );
+  });
+
+  it("does not treat a long number as a bank account when the label gives no such context", () => {
+    expect(maskFieldValueForDisplay("Order number", "123456789012")).toBe(
+      "123456789012",
+    );
+  });
+
+  it("returns non-string values unchanged", () => {
+    expect(maskFieldValueForDisplay("Bank Account Number", 42)).toBe(42);
+    expect(maskFieldValueForDisplay("Bank Account Number", null)).toBeNull();
   });
 });

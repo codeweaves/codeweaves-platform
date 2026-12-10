@@ -153,7 +153,7 @@ export function IntegrationSettings() {
 
       {/* Allowed Domains. The widget runs on customer sites and the API's
           WidgetCorsMiddleware checks every public request against this list.
-          Empty list = no CORS restrictions. */}
+          An empty list refuses every website. */}
       <div className="space-y-2 rounded-lg border bg-muted/20 p-4">
         <div className="flex items-center gap-1.5">
           <Label className="text-sm font-medium">Allowed Domains</Label>
@@ -163,8 +163,8 @@ export function IntegrationSettings() {
               <>
                 <p>
                   Whitelist of domains where this agent&apos;s widget is allowed
-                  to load. Leave empty to allow any origin, which is useful
-                  while developing.
+                  to load. While the list is empty, the widget does not load on
+                  any website.
                 </p>
                 <p>
                   Press Enter or comma after each domain. Ports are supported,
@@ -175,7 +175,8 @@ export function IntegrationSettings() {
           />
         </div>
         <p className="text-xs text-muted-foreground">
-          Where this agent&apos;s widget may load. Empty = any origin.
+          Where this agent&apos;s widget may load. Add at least one domain, or
+          the widget is blocked everywhere.
         </p>
         <div className="flex gap-2">
           <Input
