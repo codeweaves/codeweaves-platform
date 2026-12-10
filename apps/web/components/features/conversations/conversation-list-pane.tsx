@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ChevronLeft,
@@ -9,26 +9,26 @@ import {
   Loader2,
   MessageSquare,
   RefreshCw,
-} from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select';
+} from "@/components/ui/select";
 import {
   useConversations,
   type ConversationListItem,
   type ConversationSource,
-} from '@/hooks/use-conversations';
-import { useTabVisible } from '@/hooks/use-tab-visible';
-import type { ConversationFilters } from './conversations-filters-bar';
-import { cn } from '@/lib/utils';
-import { visitorLabel } from '@/lib/visitor-label';
-import { CONVERSATIONS_POLL_MS } from './conversations-refresh';
+} from "@/hooks/use-conversations";
+import { useTabVisible } from "@/hooks/use-tab-visible";
+import type { ConversationFilters } from "./conversations-filters-bar";
+import { cn } from "@/lib/utils";
+import { visitorLabel } from "@/lib/visitor-label";
+import { CONVERSATIONS_POLL_MS } from "./conversations-refresh";
 
 interface ConversationListPaneProps {
   selectedSessionId: string | null;
@@ -42,31 +42,31 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 const DEFAULT_PAGE_SIZE = 20;
 
 const SOURCE_LABEL: Record<ConversationSource, string> = {
-  WIDGET: 'Widget',
-  WHATSAPP: 'WhatsApp',
-  DEMO: 'Demo',
+  WIDGET: "Widget",
+  WHATSAPP: "WhatsApp",
+  DEMO: "Demo",
 };
 
 const SOURCE_VARIANT: Record<
   ConversationSource,
-  'default' | 'secondary' | 'outline' | 'success' | 'error'
+  "default" | "secondary" | "outline" | "success" | "error"
 > = {
-  WIDGET: 'default',
-  WHATSAPP: 'success',
-  DEMO: 'secondary',
+  WIDGET: "default",
+  WHATSAPP: "success",
+  DEMO: "secondary",
 };
 
 function formatRelative(iso: string): string {
   const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
+  if (Number.isNaN(then)) return "";
   const diffSec = Math.round((Date.now() - then) / 1000);
   if (diffSec < 60) return `${diffSec}s`;
   if (diffSec < 3600) return `${Math.round(diffSec / 60)}m`;
   if (diffSec < 86_400) return `${Math.round(diffSec / 3600)}h`;
   if (diffSec < 86_400 * 7) return `${Math.round(diffSec / 86_400)}d`;
-  return new Date(iso).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
   });
 }
 
@@ -92,19 +92,19 @@ function ConversationRow({
   // Empty string for non-WhatsApp, so the row shows just the message count
   // rather than a redundant literal "Visitor" next to the source badge.
   const label = visitorLabel(conversation.source, conversation.visitorId);
-  const visitor = label === 'Visitor' ? '' : label;
-  const initial = (conversation.agent.name[0] ?? '?').toUpperCase();
+  const visitor = label === "Visitor" ? "" : label;
+  const initial = (conversation.agent.name[0] ?? "?").toUpperCase();
 
   return (
     <button
       type="button"
       onClick={() => onSelect(conversation.sessionId)}
       className={cn(
-        'group flex w-full cursor-pointer items-start gap-3 border-b border-l-4 border-l-transparent px-4 py-3 text-left transition-colors',
-        'hover:bg-accent focus:bg-accent focus:outline-none',
-        selected && 'border-l-primary bg-primary/10',
+        "group flex w-full cursor-pointer items-start gap-3 border-b border-l-4 border-l-transparent px-4 py-3 text-left transition-colors",
+        "hover:bg-accent focus:bg-accent focus:outline-none",
+        selected && "border-l-primary bg-primary/10",
       )}
-      aria-current={selected ? 'true' : undefined}
+      aria-current={selected ? "true" : undefined}
     >
       <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
         {initial}
@@ -135,7 +135,7 @@ function ConversationRow({
                 widget this collapses to nothing rather than a hashed IP. */}
             {visitor && `${visitor} · `}
             {conversation.messageCount} msg
-            {conversation.messageCount === 1 ? '' : 's'}
+            {conversation.messageCount === 1 ? "" : "s"}
           </span>
         </div>
       </div>
@@ -177,11 +177,12 @@ export function ConversationListPane({
       agentIds: filters.agentIds.length > 0 ? filters.agentIds : undefined,
       orgId: filters.orgIds[0], // backend supports single orgId; multi via admin-only relation filter
       sources: filters.sources.length > 0 ? filters.sources : undefined,
-      categories: filters.categories.length > 0 ? filters.categories : undefined,
+      categories:
+        filters.categories.length > 0 ? filters.categories : undefined,
       from: filters.dateFrom ? toIsoStartOfDay(filters.dateFrom) : undefined,
       to: filters.dateTo ? toIsoEndOfDay(filters.dateTo) : undefined,
-      sortBy: 'lastMessageAt' as const,
-      sortOrder: 'desc' as const,
+      sortBy: "lastMessageAt" as const,
+      sortOrder: "desc" as const,
     }),
     [page, pageSize, filters],
   );
@@ -222,7 +223,7 @@ export function ConversationListPane({
   const rangeEnd = Math.min(page * pageSize, total);
 
   return (
-    <div className={cn('flex h-full flex-col bg-card', className)}>
+    <div className={cn("flex h-full flex-col bg-card", className)}>
       {/* List */}
       <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
         {isError ? (
@@ -238,7 +239,7 @@ export function ConversationListPane({
               disabled={isFetching}
             >
               <RefreshCw
-                className={cn('size-3', isFetching && 'animate-spin')}
+                className={cn("size-3", isFetching && "animate-spin")}
               />
               Try again
             </Button>
@@ -251,12 +252,12 @@ export function ConversationListPane({
           <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
             <MessageSquare className="size-8 text-muted-foreground/40" />
             <span className="text-sm font-medium">
-              {hasActiveFilters ? 'No matches' : 'No conversations yet'}
+              {hasActiveFilters ? "No matches" : "No conversations yet"}
             </span>
             <span className="text-xs text-muted-foreground">
               {hasActiveFilters
-                ? 'Try clearing some filters.'
-                : 'Conversations from your agents will appear here.'}
+                ? "Try clearing some filters."
+                : "Conversations from your agents will appear here."}
             </span>
             {hasActiveFilters && (
               <Button variant="outline" size="sm" onClick={onClearFilters}>
@@ -292,7 +293,7 @@ export function ConversationListPane({
               value={String(pageSize)}
               onValueChange={(v) => setPageSize(Number(v))}
             >
-              <SelectTrigger className="h-7 w-16 text-xs">
+              <SelectTrigger className="h-7 w-20 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -306,7 +307,7 @@ export function ConversationListPane({
           </div>
 
           <div className="text-muted-foreground tabular-nums">
-            {total === 0 ? '0 of 0' : `${rangeStart}–${rangeEnd} of ${total}`}
+            {total === 0 ? "0 of 0" : `${rangeStart}–${rangeEnd} of ${total}`}
           </div>
 
           <div className="flex items-center gap-1">
