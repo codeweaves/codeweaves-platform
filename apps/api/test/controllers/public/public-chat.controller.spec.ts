@@ -850,7 +850,9 @@ describe("PublicChatController", () => {
       expect(parseEvents(res, "error")).toEqual([
         {
           type: "error",
+          code: "RATE_LIMITED",
           message: "You're sending messages too quickly. Please wait a moment.",
+          retryAfterSeconds: 45,
         },
       ]);
       expect(res.end).toHaveBeenCalled();

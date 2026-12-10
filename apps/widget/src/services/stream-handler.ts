@@ -176,6 +176,8 @@ export function startStream(
           event.code
             ? {
                 code: event.code,
+                rateLimited: event.code === "RATE_LIMITED",
+                retryAfterSeconds: event.retryAfterSeconds,
                 notice: event.notice,
                 noticeHash: event.noticeHash,
               }

@@ -236,7 +236,7 @@ export class PublicChatController {
       // rather than storing a publicId in the UUID-keyed agentId column.
       this.widgetLog.logRateLimited({ metadata: { publicId: dto.agentId } });
       res.write(
-        `data: ${JSON.stringify({ type: "error", message: rateLimitResult.message })}\n\n`,
+        `data: ${JSON.stringify({ type: "error", code: "RATE_LIMITED", message: rateLimitResult.message, retryAfterSeconds: rateLimitResult.retryAfterSeconds })}\n\n`,
       );
       res.end();
       return;

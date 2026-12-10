@@ -37,6 +37,8 @@ export interface SSEErrorEvent {
   /** On CONSENT_REQUIRED: the live notice and its hash. */
   notice?: import("../services/consent").ConsentNoticeView;
   noticeHash?: string;
+  /** On RATE_LIMITED: how long the visitor must wait. */
+  retryAfterSeconds?: number;
 }
 
 /** Sent when a human has taken over — the AI produced no reply this turn. */
@@ -161,6 +163,9 @@ function parseSSEMessage(message: string): SSEEvent | null {
         type: "error",
         message: data.message as string,
         ...(typeof data.code === "string" ? { code: data.code } : {}),
+        ...(typeof data.retryAfterSeconds === "number"
+          ? { retryAfterSeconds: data.retryAfterSeconds }
+          : {}),
         ...(data.notice && typeof data.noticeHash === "string"
           ? {
               notice:
