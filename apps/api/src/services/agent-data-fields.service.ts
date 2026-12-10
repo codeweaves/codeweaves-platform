@@ -6,6 +6,7 @@ import { AgentCacheService } from "../common/cache/agent-cache.service";
 import { CryptoService } from "../common/crypto/crypto.service";
 import { AppLogger } from "../common/logger/app-logger";
 import { TracerService } from "../common/tracer/tracer.service";
+import { maskFieldValueForDisplay } from "../modules/pii/mask-pii";
 import type { CurrentUserData } from "../decorators/current-user.decorator";
 
 import { PrismaService } from "./prisma.service";
@@ -191,13 +192,22 @@ export class AgentDataFieldsService {
       this.prisma.collectedData.count({ where: { agentId } }),
     ]);
 
-    // Stored values are encrypted at rest (S1); decrypt for display. Keys are
+    // Stored values are encrypted at rest (S1); decrypt, then mask sensitive
+    // identifiers, for display. The CSV export keeps full values. Keys are
     // plaintext (the column derivation above depends on that), legacy
     // plaintext rows pass through unchanged.
-    const decryptedRows = rows.map((row) => ({
+    const labelByKey = new Map(columns.map((c) => [c.key, c.label]));
+    const displayRows = rows.map((row) => ({
       ...row,
-      data: this.crypto.decryptFieldValues(
-        row.data as Record<string, unknown> | null,
+      data: Object.fromEntries(
+        Object.entries(
+          this.crypto.decryptFieldValues(
+            row.data as Record<string, unknown> | null,
+          ),
+        ).map(([key, value]) => [
+          key,
+          maskFieldValueForDisplay(labelByKey.get(key) ?? key, value),
+        ]),
       ),
     }));
 
@@ -210,7 +220,7 @@ export class AgentDataFieldsService {
     return {
       columns,
       showPageUrl,
-      rows: decryptedRows,
+      rows: displayRows,
       total,
       page: safePage,
       limit: safeLimit,

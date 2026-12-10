@@ -32,6 +32,47 @@ export function maskPiiText(text: string): string {
   );
 }
 
+const LAST_FOUR: ReadonlySet<PiiMatch["category"]> = new Set([
+  "BANK_ACCOUNT",
+  "PAN",
+  "IFSC",
+]);
+
+function displayMask(m: PiiMatch): string {
+  if (m.category === "DOB") {
+    const year = /(?<!\d)\d{4}(?!\d)/.exec(m.value)?.[0];
+    return `**/**/${year ?? "****"}`;
+  }
+  if (LAST_FOUR.has(m.category)) return `****${m.value.slice(-4)}`;
+  return m.hardDropMask ?? `[${m.category} REDACTED]`;
+}
+
+/**
+ * Mask one captured lead value for the dashboard table. The recognizers need
+ * context words ("account", "birth") near a number, and a stored value has
+ * none, so the field label is put in front of it as that context. A viewer
+ * sees enough to tell rows apart (last 4, birth year) and never the full
+ * identifier. Email and phone stay readable, as everywhere else (ADR-0005).
+ */
+export function maskFieldValueForDisplay(
+  label: string,
+  value: unknown,
+): unknown {
+  if (typeof value !== "string" || !value) return value;
+  const prefix = `${label}: `;
+  let matches: PiiMatch[];
+  try {
+    matches = detectPii(prefix + value).filter(
+      (m) => m.tier !== "ALLOW" && m.start >= prefix.length,
+    );
+  } catch {
+    return value;
+  }
+  return spliceMatches(prefix + value, matches, displayMask).slice(
+    prefix.length,
+  );
+}
+
 export interface MaskLimits {
   /**
    * Strings longer than this are cut (plus a margin) BEFORE masking, so no

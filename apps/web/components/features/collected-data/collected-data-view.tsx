@@ -45,7 +45,7 @@ function PageUrlCell({ url }: { url: string | null }) {
     !parsed ||
     (parsed.protocol !== "http:" && parsed.protocol !== "https:")
   ) {
-    return <span className="block max-w-xs truncate">{url}</span>;
+    return <span className="block w-max max-w-xs wrap-anywhere">{url}</span>;
   }
   return (
     <a
@@ -142,7 +142,11 @@ export function CollectedDataView() {
         if (value === null || value === undefined || value === "") {
           return <span className="text-muted-foreground">-</span>;
         }
-        return <span>{String(value)}</span>;
+        return (
+          <span className="block w-max max-w-xs wrap-anywhere">
+            {String(value)}
+          </span>
+        );
       },
     }));
     if (data?.showPageUrl) {
@@ -258,6 +262,7 @@ export function CollectedDataView() {
           onFetch={handleFetch}
           initialPageSize={10}
           pageSizeOptions={[5, 10, 50, 100]}
+          fixedLayout={false}
           showHeader={false}
           showToolbar={false}
           hideSelectionCount
