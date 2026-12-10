@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { AgentEditorLink } from "@/components/features/agents/agent-editor-link";
 import {
   ArrowLeftRight,
   ArrowUpRight,
@@ -363,10 +364,11 @@ function AgentsPanel({
           : agents.slice(0, 5).map((agent) => {
               const live = agent.status === "ACTIVE";
               return (
-                <Link
+                <AgentEditorLink
                   key={agent.id}
-                  href={`/dashboard/agents/${agent.id}`}
+                  agentId={agent.id}
                   className="rounded-xl border border-border p-4 transition-colors hover:border-primary/40"
+                  plainClassName="block rounded-xl border border-border p-4"
                 >
                   <div className="flex items-center gap-2.5">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-foreground ring-1 ring-inset ring-border">
@@ -404,7 +406,7 @@ function AgentsPanel({
                       conversations
                     </div>
                   )}
-                </Link>
+                </AgentEditorLink>
               );
             })}
 

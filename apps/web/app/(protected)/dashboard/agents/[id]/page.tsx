@@ -1,10 +1,12 @@
 "use client";
 
-import { use } from "react";
+import { use, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import { usePermissions } from "@/hooks/use-permissions";
 import { useAgentEditorConfig } from "@/hooks/use-agent-editor-config";
 import { AgentEditorLayout } from "@/components/features/agents/agent-editor/agent-editor-layout";
+import { useEditorSections } from "@/components/features/agents/agent-editor/agent-editor-sidebar";
 
 interface AgentDetailPageProps {
   params: Promise<{ id: string }>;
@@ -24,7 +26,18 @@ export default function AgentDetailPage({ params }: AgentDetailPageProps) {
   const { id } = use(params);
   const router = useRouter();
 
-  const { data, isLoading, error } = useAgentEditorConfig(id);
+  const { isLoading: permsLoading } = usePermissions();
+  const canOpenEditor = useEditorSections().length > 0;
+
+  const { data, isLoading, error } = useAgentEditorConfig(
+    canOpenEditor ? id : undefined,
+  );
+
+  useEffect(() => {
+    if (!permsLoading && !canOpenEditor) router.replace("/dashboard/agents");
+  }, [permsLoading, canOpenEditor, router]);
+
+  if (permsLoading || !canOpenEditor) return null;
 
   if (isLoading) {
     return (

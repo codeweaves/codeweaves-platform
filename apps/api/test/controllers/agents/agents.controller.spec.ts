@@ -45,7 +45,9 @@ describe("AgentsController", () => {
       "AgentSecret:Update",
       "AgentDataField:Read",
       "AgentDataField:Update",
+      "AgentKnowledge:Read",
     ],
+    "org.agent_knowledge": ["AgentKnowledge:Read"],
     "org.agent_integrations": ["AgentSecret:Read", "AgentSecret:Update"],
     "org.agent_data_capture": ["AgentDataField:Read", "AgentDataField:Update"],
   };
@@ -241,10 +243,26 @@ describe("AgentsController", () => {
       // Ungated sections still hydrate…
       expect(result.agent).toEqual(mockAgent);
       expect(result.theme).toEqual(theme);
-      expect(result.knowledge).toEqual(knowledge);
-      // …but the gated field is stripped, and its service is not even called.
+      // …but the gated fields are stripped, and their services are not even called.
+      expect(result.knowledge).toBeNull();
       expect(result.dataFields).toEqual([]);
+      expect(mockKnowledgeService.get).not.toHaveBeenCalled();
       expect(mockDataFieldsService.list).not.toHaveBeenCalled();
+    });
+
+    it("returns knowledge for an ORG user holding AgentKnowledge:Read", async () => {
+      const knowledgeUser: CurrentUserData = {
+        ...clientUser,
+        roleKeys: ["org.agent_knowledge"],
+      };
+
+      const result = await controller.getEditorConfig(agentId, knowledgeUser);
+
+      expect(result.knowledge).toEqual(knowledge);
+      expect(mockKnowledgeService.get).toHaveBeenCalledWith(
+        agentId,
+        knowledgeUser,
+      );
     });
 
     /**

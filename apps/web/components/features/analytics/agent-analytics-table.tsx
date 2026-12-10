@@ -1,20 +1,20 @@
-'use client';
+"use client";
 
-import { useState, useCallback, useEffect, useRef } from 'react';
-import Link from 'next/link';
-import { type ColumnDef } from '@tanstack/react-table';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DataTable } from '@/components/ui/data-table/data-table';
-import { DataTableColumnHeader } from '@/components/ui/data-table/data-table-column-header';
-import { AlertCircle } from 'lucide-react';
-import { formatNumber, formatDuration } from '@/lib/format-utils';
+import { useState, useCallback, useEffect, useRef } from "react";
+import { AgentEditorLink } from "@/components/features/agents/agent-editor-link";
+import { type ColumnDef } from "@tanstack/react-table";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DataTable } from "@/components/ui/data-table/data-table";
+import { DataTableColumnHeader } from "@/components/ui/data-table/data-table-column-header";
+import { AlertCircle } from "lucide-react";
+import { formatNumber, formatDuration } from "@/lib/format-utils";
 import {
   useAgentAnalytics,
   type AnalyticsParams,
   type AnalyticsQueryOptions,
   type AgentAnalyticsRow,
-} from '@/hooks/use-analytics';
-import type { DataTableFetchParams } from '@/components/ui/data-table/types';
+} from "@/hooks/use-analytics";
+import type { DataTableFetchParams } from "@/components/ui/data-table/types";
 
 interface AgentAnalyticsTableProps {
   params: AnalyticsParams;
@@ -24,45 +24,60 @@ interface AgentAnalyticsTableProps {
 
 const columns: ColumnDef<AgentAnalyticsRow>[] = [
   {
-    accessorKey: 'agentName',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="Agent" />,
+    accessorKey: "agentName",
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title="Agent" />
+    ),
     cell: ({ row }) => (
-      <Link
-        href={`/dashboard/agents/${row.original.agentId}`}
+      <AgentEditorLink
+        agentId={row.original.agentId}
         className="text-primary hover:underline font-medium"
+        plainClassName="font-medium"
       >
         {row.original.agentName}
-      </Link>
+      </AgentEditorLink>
     ),
   },
   {
-    accessorKey: 'conversations',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="Conversations" />,
+    accessorKey: "conversations",
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title="Conversations" />
+    ),
     cell: ({ row }) => formatNumber(row.original.conversations),
   },
   {
-    accessorKey: 'messages',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="Messages" />,
+    accessorKey: "messages",
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title="Messages" />
+    ),
     cell: ({ row }) => formatNumber(row.original.messages),
   },
   {
-    accessorKey: 'avgResponseTimeMs',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="Avg Response" />,
+    accessorKey: "avgResponseTimeMs",
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title="Avg Response" />
+    ),
     cell: ({ row }) => formatDuration(row.original.avgResponseTimeMs),
   },
   {
-    accessorKey: 'queriesRaised',
-    header: ({ column }) => <DataTableColumnHeader column={column} title="Queries" />,
+    accessorKey: "queriesRaised",
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title="Queries" />
+    ),
     cell: ({ row }) => formatNumber(row.original.queriesRaised),
   },
 ];
 
-export function AgentAnalyticsTable({ params, pollingOptions, className }: AgentAnalyticsTableProps) {
+export function AgentAnalyticsTable({
+  params,
+  pollingOptions,
+  className,
+}: AgentAnalyticsTableProps) {
   const [fetchParams, setFetchParams] = useState<DataTableFetchParams>({
     page: 0,
     pageSize: 10,
     sorting: [],
-    search: '',
+    search: "",
     filters: {},
   });
 
@@ -85,11 +100,15 @@ export function AgentAnalyticsTable({ params, pollingOptions, className }: Agent
     ...params,
     page: fetchParams.page + 1, // API uses 1-based pages
     limit: fetchParams.pageSize,
-    sortBy: fetchParams.sorting[0]?.id ?? 'conversations',
-    sortOrder: (fetchParams.sorting[0]?.desc ? 'desc' : 'asc') as 'asc' | 'desc',
+    sortBy: fetchParams.sorting[0]?.id ?? "conversations",
+    sortOrder: (fetchParams.sorting[0]?.desc ? "desc" : "asc") as
+      "asc" | "desc",
   };
 
-  const { data, isLoading, isError } = useAgentAnalytics(queryParams, pollingOptions);
+  const { data, isLoading, isError } = useAgentAnalytics(
+    queryParams,
+    pollingOptions,
+  );
 
   const handleFetch = useCallback((newParams: DataTableFetchParams) => {
     setFetchParams(newParams);
@@ -98,7 +117,9 @@ export function AgentAnalyticsTable({ params, pollingOptions, className }: Agent
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle className="text-base font-medium">Per-Agent Performance</CardTitle>
+        <CardTitle className="text-base font-medium">
+          Per-Agent Performance
+        </CardTitle>
       </CardHeader>
       <CardContent>
         {isError ? (
@@ -119,7 +140,7 @@ export function AgentAnalyticsTable({ params, pollingOptions, className }: Agent
             showHeader={false}
             showToolbar={false}
             fixedLayout={false}
-            texts={{ noResults: 'No agent data for this period' }}
+            texts={{ noResults: "No agent data for this period" }}
           />
         )}
       </CardContent>

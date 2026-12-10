@@ -586,7 +586,25 @@ export class HandoverService {
         handoverReason: session.handoverReason ?? "MANUAL",
       },
     });
-    if (claimed.count === 0) return this.getThread(publicSessionId, user);
+    if (claimed.count === 0) {
+      // Lost the race. Only my own second click may get the thread back; any
+      // other outcome is a refusal, for a super admin too, because nothing
+      // was claimed.
+      const current = await this.loadScopedSession(publicSessionId, user);
+      const held = current.handoverState === "ACTIVE_HUMAN";
+      if (held && current.takenOverById === user.id) {
+        return this.getThread(publicSessionId, user);
+      }
+      if (held && current.takenOverById) {
+        const who = current.takenOverBy?.name?.trim() || "another teammate";
+        throw new ConflictException(
+          `${who} is already handling this conversation.`,
+        );
+      }
+      throw new ConflictException(
+        "This conversation changed while you were taking it over. Try again.",
+      );
+    }
 
     // Semantic event: a teammate claimed the chat (→ ACTIVE_HUMAN). Fire-and-forget.
     this.events.logCompleted("HANDOVER_TAKEN_OVER", {

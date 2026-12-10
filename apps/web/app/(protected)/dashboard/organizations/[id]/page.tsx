@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { AlertCircle, ArrowLeft, Calendar, Trash2, Users } from "lucide-react";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -22,7 +22,7 @@ function formatDate(dateString: string) {
 export default function OrganizationDetailPage() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
-  const { can, isLoading: profileLoading } = usePermissions();
+  const { can } = usePermissions();
   const {
     data: org,
     isLoading: orgLoading,
@@ -37,16 +37,6 @@ export default function OrganizationDetailPage() {
   // Without Read the card is not rendered, so its request never fires.
   const canReadContract = can("OrganizationContract:Read");
   const canEditContract = can("OrganizationContract:Update");
-
-  useEffect(() => {
-    if (!profileLoading && !can("Organization:ReadAll")) {
-      router.replace("/dashboard");
-    }
-  }, [profileLoading, can, router]);
-
-  if (profileLoading || !can("Organization:ReadAll")) {
-    return null;
-  }
 
   return (
     <div className="space-y-6">

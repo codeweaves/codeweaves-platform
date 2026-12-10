@@ -1,35 +1,16 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { usePermissions } from "@/hooks/use-permissions";
 import { usePageHeader } from "@/components/layout/page-header";
 import { cn } from "@/lib/utils";
 
-/** The permission every ops console page and endpoint needs. */
-export const OPS_PERMISSION = "AuditLog:Read";
-
-/**
- * Sets the page title and sends anyone without AuditLog:Read back to the
- * dashboard. Returns true once the page may render. UX only: the API is the
- * boundary and returns 403 on its own.
- */
-export function useOpsPageGate(title: string): boolean {
-  const router = useRouter();
-  const { can, isLoading } = usePermissions();
+export function useOpsPageTitle(title: string) {
   const { setTitle } = usePageHeader();
-  const allowed = can(OPS_PERMISSION);
-
-  useEffect(() => {
-    if (!isLoading && !allowed) router.replace("/dashboard");
-  }, [isLoading, allowed, router]);
 
   useEffect(() => {
     setTitle(title);
     return () => setTitle("");
   }, [setTitle, title]);
-
-  return !isLoading && allowed;
 }
 
 const timestampFormat = new Intl.DateTimeFormat("en-GB", {
