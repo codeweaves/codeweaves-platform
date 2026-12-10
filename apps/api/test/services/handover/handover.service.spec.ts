@@ -650,18 +650,6 @@ describe("HandoverService", () => {
       );
     });
 
-    // Simultaneous clicks: both callers saw state REQUESTED, so the guard can't
-    // help — the DB claim decides, and the loser just gets the claimed thread.
-    it("no-ops (no emit) when a simultaneous click won the claim first", async () => {
-      mockPrisma.chatSession.findFirst.mockResolvedValue(sessionRow());
-      mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 0 });
-      mockPrisma.chatMessage.findMany.mockResolvedValue([]);
-
-      await service.takeover("sess-pub", clientUser);
-
-      expect(mockRealtime.emitHandover).not.toHaveBeenCalled();
-    });
-
     it("throws NotFound when the session is not in the user scope", async () => {
       mockPrisma.chatSession.findFirst.mockResolvedValue(null);
       await expect(service.takeover("nope", clientUser)).rejects.toBeInstanceOf(
@@ -767,6 +755,59 @@ describe("HandoverService", () => {
         ).resolves.toBeDefined();
       });
 
+      describe("when another claim lands between the read and the write", () => {
+        beforeEach(() => {
+          mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 0 });
+        });
+
+        it("rejects the loser with a 409 naming the teammate who won", async () => {
+          mockPrisma.chatSession.findFirst
+            .mockResolvedValueOnce(sessionRow())
+            .mockResolvedValueOnce(heldBy("other-user-id", "Priya"));
+
+          const attempt = service.takeover("sess-pub", clientUser);
+
+          await expect(attempt).rejects.toBeInstanceOf(ConflictException);
+          await expect(attempt).rejects.toThrow(/Priya/);
+          expect(mockRealtime.emitHandover).not.toHaveBeenCalled();
+          expect(mockTracer.logAuditEvent).not.toHaveBeenCalled();
+        });
+
+        it("rejects a super admin who lost the race, because nothing was claimed", async () => {
+          mockPrisma.chatSession.findFirst
+            .mockResolvedValueOnce(sessionRow())
+            .mockResolvedValueOnce(heldBy("other-user-id", "Priya"));
+
+          const attempt = service.takeover("sess-pub", superAdminUser);
+
+          await expect(attempt).rejects.toBeInstanceOf(ConflictException);
+          await expect(attempt).rejects.toThrow(/Priya/);
+          expect(mockRealtime.emitHandover).not.toHaveBeenCalled();
+        });
+
+        it("rejects when the chat was released in between, so nobody holds it", async () => {
+          mockPrisma.chatSession.findFirst.mockResolvedValue(sessionRow());
+
+          await expect(
+            service.takeover("sess-pub", clientUser),
+          ).rejects.toBeInstanceOf(ConflictException);
+          expect(mockRealtime.emitHandover).not.toHaveBeenCalled();
+        });
+
+        it("returns the thread to a caller who already holds the chat (double click)", async () => {
+          mockPrisma.chatSession.findFirst
+            .mockResolvedValueOnce(sessionRow())
+            .mockResolvedValue(heldBy(clientUser.id, "Me"));
+
+          await expect(
+            service.takeover("sess-pub", clientUser),
+          ).resolves.toBeDefined();
+
+          expect(mockRealtime.emitHandover).not.toHaveBeenCalled();
+          expect(mockTracer.logAuditEvent).not.toHaveBeenCalled();
+        });
+      });
+
       it("falls back to a generic name when the holder has none", async () => {
         given(heldBy("other-user-id", null));
 
@@ -821,7 +862,9 @@ describe("HandoverService", () => {
         // Someone else seized it between our read and our write.
         current.takenOverById = "a-third-user";
 
-        await service.takeover("sess-pub", superAdminUser);
+        await expect(
+          service.takeover("sess-pub", superAdminUser),
+        ).rejects.toBeInstanceOf(ConflictException);
 
         expect(mockRealtime.emitHandover).not.toHaveBeenCalled();
       });

@@ -25,6 +25,15 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
+/** True when the server would refuse to save this notice. */
+export function hasConsentLinkError(consent: {
+  enabled: boolean;
+  privacyPolicyUrl: string;
+}): boolean {
+  const url = consent.privacyPolicyUrl.trim();
+  return (consent.enabled || url !== "") && !isHttpsUrl(url);
+}
+
 /**
  * Chat-start privacy notice (ADR-0004).
  *
@@ -37,7 +46,11 @@ export function ConsentSettings() {
   const consent = themeData.consent;
   const url = consent.privacyPolicyUrl.trim();
   const urlValid = isHttpsUrl(url);
-  const urlError = url !== "" && !urlValid;
+  const urlError = hasConsentLinkError(consent)
+    ? url === ""
+      ? "Add your privacy policy link, or turn the notice off."
+      : "Enter a full link that starts with https://"
+    : null;
 
   return (
     <FormSection
@@ -78,22 +91,17 @@ export function ConsentSettings() {
           id="consentPolicyUrl"
           type="url"
           value={consent.privacyPolicyUrl}
-          onChange={(e) => {
-            const next = e.target.value.trim();
-            updateThemeData("consent.privacyPolicyUrl", next);
-            // No link, no notice: the server refuses to save one without it.
-            if (next === "" && consent.enabled) {
-              updateThemeData("consent.enabled", false);
-            }
-          }}
+          onChange={(e) =>
+            updateThemeData("consent.privacyPolicyUrl", e.target.value.trim())
+          }
           placeholder="https://www.example.com/privacy"
           maxLength={2048}
-          aria-invalid={urlError}
+          aria-invalid={urlError !== null}
           aria-describedby={urlError ? "consentPolicyUrlError" : undefined}
         />
         {urlError && (
           <p id="consentPolicyUrlError" className="text-sm text-destructive">
-            Enter a full link that starts with https://
+            {urlError}
           </p>
         )}
       </div>
@@ -102,7 +110,9 @@ export function ConsentSettings() {
         id="consentEnabled"
         label="Show the privacy notice"
         description={
-          urlValid ? undefined : "Add your privacy policy link to turn this on."
+          consent.enabled || urlValid
+            ? undefined
+            : "Add your privacy policy link to turn this on."
         }
         // Shows the real stored value. Turning it ON needs a valid link;
         // turning it OFF is always allowed.

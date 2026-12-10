@@ -1,12 +1,12 @@
-import { Buffer } from 'node:buffer';
+import { Buffer } from "node:buffer";
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
   PayloadTooLargeException,
   UnsupportedMediaTypeException,
-} from '@nestjs/common';
-import { type AgentKnowledge } from '@prisma/client';
+} from "@nestjs/common";
+import { type AgentKnowledge } from "@prisma/client";
 import {
   KNOWLEDGE_UPLOAD_EXTENSIONS,
   MAX_KNOWLEDGE_TEXT_BYTES,
@@ -14,16 +14,16 @@ import {
   getFileExtension,
   isAllowedKnowledgeMimeType,
   type UpdateKnowledgeDto,
-} from '@repo/validation';
+} from "@repo/validation";
 
-import { AgentCacheService } from '../common/cache/agent-cache.service';
-import { AppLogger } from '../common/logger/app-logger';
-import { TracerService } from '../common/tracer/tracer.service';
-import type { CurrentUserData } from '../decorators/current-user.decorator';
-import { TokenCounterService } from '../modules/ai/token-counter.service';
+import { AgentCacheService } from "../common/cache/agent-cache.service";
+import { AppLogger } from "../common/logger/app-logger";
+import { TracerService } from "../common/tracer/tracer.service";
+import type { CurrentUserData } from "../decorators/current-user.decorator";
+import { TokenCounterService } from "../modules/ai/token-counter.service";
 
-import { PrismaService } from './prisma.service';
-import { isOrgScoped } from '../utils/tenant-filter';
+import { PrismaService } from "./prisma.service";
+import { isOrgScoped } from "../utils/tenant-filter";
 
 /**
  * Shape returned by `extractFile()` — the extracted text plus source metadata.
@@ -89,13 +89,15 @@ export class AgentKnowledgeService {
     user: CurrentUserData,
   ): Promise<AgentKnowledge> {
     await this.assertAgentAccess(agentId, user);
-    const contentBytes = Buffer.byteLength(dto.content, 'utf-8');
+    const contentBytes = Buffer.byteLength(dto.content, "utf-8");
     if (contentBytes > MAX_KNOWLEDGE_TEXT_BYTES) {
       throw new PayloadTooLargeException(
         `Knowledge content is ${contentBytes} bytes, exceeds the ${MAX_KNOWLEDGE_TEXT_BYTES} byte limit. Consider RAG for large knowledge bases.`,
       );
     }
-    const contentTokens = this.tokenCounter.countTokens(dto.content);
+    const contentTokens = await this.tokenCounter.countDocumentTokens(
+      dto.content,
+    );
 
     const updated = await this.prisma.agentKnowledge.upsert({
       where: { agentId },
@@ -117,13 +119,23 @@ export class AgentKnowledgeService {
     });
     // Bust the agent cache so the next chat turn sees fresh knowledge.
     await this.agentCache.invalidate(agentId);
-    this.log.info('set', 'knowledge content saved', { agentId, contentBytes, contentTokens });
+    this.log.info("set", "knowledge content saved", {
+      agentId,
+      contentBytes,
+      contentTokens,
+    });
     // Accountability: changes text prepended to the system prompt (what the bot
     // tells customers). Size/source only — not the content body.
     await this.tracer.logAuditEvent(
       agentId,
-      'AGENT_KNOWLEDGE_UPDATED',
-      { response: { contentBytes, contentTokens, sourceFileName: dto.sourceFileName ?? null } },
+      "AGENT_KNOWLEDGE_UPDATED",
+      {
+        response: {
+          contentBytes,
+          contentTokens,
+          sourceFileName: dto.sourceFileName ?? null,
+        },
+      },
       { agentId },
     );
     return updated;
@@ -158,14 +170,14 @@ export class AgentKnowledgeService {
     user: CurrentUserData,
   ): Promise<ExtractedText> {
     await this.assertAgentAccess(agentId, user);
-    this.log.debug('extractFile', 'extracting knowledge from upload', {
+    this.log.debug("extractFile", "extracting knowledge from upload", {
       agentId,
       mimeType: file?.mimetype,
       bytes: file?.size,
     });
 
     if (!file) {
-      throw new BadRequestException('No file provided.');
+      throw new BadRequestException("No file provided.");
     }
     if (file.size > MAX_KNOWLEDGE_UPLOAD_BYTES) {
       throw new PayloadTooLargeException(
@@ -178,7 +190,9 @@ export class AgentKnowledgeService {
     // fall back to extension sniffing.
     const ext = getFileExtension(file.originalname);
     const mimeOk = isAllowedKnowledgeMimeType(file.mimetype);
-    const extOk = (KNOWLEDGE_UPLOAD_EXTENSIONS as readonly string[]).includes(ext);
+    const extOk = (KNOWLEDGE_UPLOAD_EXTENSIONS as readonly string[]).includes(
+      ext,
+    );
     if (!mimeOk && !extOk) {
       throw new UnsupportedMediaTypeException(
         this.buildUnsupportedMessage(file.mimetype, ext),
@@ -189,21 +203,21 @@ export class AgentKnowledgeService {
     const trimmed = extracted.trim();
     if (!trimmed) {
       throw new BadRequestException(
-        'No readable text could be extracted from the file. Try a different format or paste the text directly.',
+        "No readable text could be extracted from the file. Try a different format or paste the text directly.",
       );
     }
-    const textBytes = Buffer.byteLength(trimmed, 'utf-8');
+    const textBytes = Buffer.byteLength(trimmed, "utf-8");
     if (textBytes > MAX_KNOWLEDGE_TEXT_BYTES) {
       throw new PayloadTooLargeException(
         `Extracted text is ${textBytes} bytes, exceeds the ${MAX_KNOWLEDGE_TEXT_BYTES} byte limit. Consider RAG for large documents.`,
       );
     }
 
-    const contentTokens = this.tokenCounter.countTokens(trimmed);
+    const contentTokens = await this.tokenCounter.countDocumentTokens(trimmed);
 
     this.log.info(
-      'extractFile',
-      'knowledge extracted (not persisted — PUT /knowledge to save)',
+      "extractFile",
+      "knowledge extracted (not persisted — PUT /knowledge to save)",
       {
         agentId,
         mimeType: file.mimetype || ext,
@@ -227,10 +241,10 @@ export class AgentKnowledgeService {
    * case gets a specific hint because it's the most common foot-gun.
    */
   private buildUnsupportedMessage(mime: string, ext: string): string {
-    if (mime === 'application/msword' || ext === '.doc') {
-      return 'Old Word format (.doc) is not supported. Please save the file as .docx (Word 2007+) and re-upload, or paste the text directly.';
+    if (mime === "application/msword" || ext === ".doc") {
+      return "Old Word format (.doc) is not supported. Please save the file as .docx (Word 2007+) and re-upload, or paste the text directly.";
     }
-    return `Unsupported file type (MIME: "${mime || 'unknown'}", extension: "${ext || 'unknown'}"). Supported formats: PDF, DOCX, TXT, Markdown.`;
+    return `Unsupported file type (MIME: "${mime || "unknown"}", extension: "${ext || "unknown"}"). Supported formats: PDF, DOCX, TXT, Markdown.`;
   }
 
   /** Remove the knowledge record for an agent. Idempotent. */
@@ -242,10 +256,10 @@ export class AgentKnowledgeService {
         // Already gone — nothing to do.
       });
     await this.agentCache.invalidate(agentId);
-    this.log.info('remove', 'knowledge removed', { agentId });
+    this.log.info("remove", "knowledge removed", { agentId });
     await this.tracer.logAuditEvent(
       agentId,
-      'AGENT_KNOWLEDGE_DELETED',
+      "AGENT_KNOWLEDGE_DELETED",
       { response: {} },
       { agentId },
     );
@@ -304,18 +318,22 @@ async function extractText(
   const format = resolveFormat(mime, fileExtension);
 
   try {
-    if (format === 'text') {
+    if (format === "text") {
       // Plain text / markdown — UTF-8 decode is all we need.
-      return buffer.toString('utf-8');
+      return buffer.toString("utf-8");
     }
 
-    if (format === 'pdf') {
+    if (format === "pdf") {
       // pdf-parse v2 uses a class-based API (vs v1's function call).
       // Convert Buffer → Uint8Array because the worker transfers TypedArrays
       // for lower memory usage than plain Buffers.
-      const { PDFParse } = await import('pdf-parse');
+      const { PDFParse } = await import("pdf-parse");
       const parser = new PDFParse({
-        data: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
+        data: new Uint8Array(
+          buffer.buffer,
+          buffer.byteOffset,
+          buffer.byteLength,
+        ),
       });
       try {
         const result = await parser.getText();
@@ -327,8 +345,8 @@ async function extractText(
       }
     }
 
-    if (format === 'docx') {
-      const mammoth = await import('mammoth');
+    if (format === "docx") {
+      const mammoth = await import("mammoth");
       const result = await mammoth.extractRawText({ buffer });
       return result.value;
     }
@@ -339,9 +357,9 @@ async function extractText(
     );
   } catch (err) {
     if (err instanceof UnsupportedMediaTypeException) throw err;
-    const message = err instanceof Error ? err.message : 'unknown error';
+    const message = err instanceof Error ? err.message : "unknown error";
     throw new BadRequestException(
-      `Failed to extract text from file (${mime || fileExtension || 'unknown format'}): ${message}. The file may be corrupt, password-protected, or use an unsupported variant.`,
+      `Failed to extract text from file (${mime || fileExtension || "unknown format"}): ${message}. The file may be corrupt, password-protected, or use an unsupported variant.`,
     );
   }
 }
@@ -353,26 +371,26 @@ async function extractText(
 function resolveFormat(
   mime: string | undefined,
   ext: string,
-): 'pdf' | 'docx' | 'text' | 'unknown' {
+): "pdf" | "docx" | "text" | "unknown" {
   // Precise MIME matches first.
-  if (mime === 'application/pdf') return 'pdf';
+  if (mime === "application/pdf") return "pdf";
   if (
     mime ===
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   ) {
-    return 'docx';
+    return "docx";
   }
   if (
-    mime === 'text/plain' ||
-    mime === 'text/markdown' ||
-    mime === 'text/x-markdown'
+    mime === "text/plain" ||
+    mime === "text/markdown" ||
+    mime === "text/x-markdown"
   ) {
-    return 'text';
+    return "text";
   }
   // Fall back to extension for ambiguous MIMEs (browsers on Windows often
   // report .docx as application/octet-stream or application/zip).
-  if (ext === '.pdf') return 'pdf';
-  if (ext === '.docx') return 'docx';
-  if (ext === '.txt' || ext === '.md' || ext === '.markdown') return 'text';
-  return 'unknown';
+  if (ext === ".pdf") return "pdf";
+  if (ext === ".docx") return "docx";
+  if (ext === ".txt" || ext === ".md" || ext === ".markdown") return "text";
+  return "unknown";
 }

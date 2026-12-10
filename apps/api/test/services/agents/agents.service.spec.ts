@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
 } from "@nestjs/common";
 import { AgentsService } from "../../../src/services/agents.service";
 import { PermissionCatalogService } from "../../../src/common/rbac/permission-catalog.service";
@@ -796,6 +797,118 @@ describe("AgentsService", () => {
       );
 
       expect(result.data[0]).not.toHaveProperty("allowedDomains");
+    });
+
+    describe("systemPrompt", () => {
+      const agentWithPrompt = { ...mockAgent, systemPrompt: "Be helpful." };
+
+      it("strips systemPrompt from findById for an org user without Agent:UpdatePrompt", async () => {
+        mockPrismaService.agent.findFirst.mockResolvedValue(agentWithPrompt);
+
+        const result = await service.findById(agentId, clientUser);
+
+        expect(result).not.toHaveProperty("systemPrompt");
+      });
+
+      it("returns systemPrompt from findById for an org user with Agent:UpdatePrompt", async () => {
+        grantedPermissions = new Set(["Agent:Update", "Agent:UpdatePrompt"]);
+        mockPrismaService.agent.findFirst.mockResolvedValue(agentWithPrompt);
+
+        const result = await service.findById(agentId, clientUser);
+
+        expect(result).toHaveProperty("systemPrompt", "Be helpful.");
+      });
+
+      it("strips systemPrompt from every findAll row for an org user without Agent:UpdatePrompt", async () => {
+        mockPrismaService.agent.findMany.mockResolvedValue([
+          agentWithPrompt,
+          { ...agentWithPrompt, id: "other-agent" },
+        ]);
+        mockPrismaService.agent.count.mockResolvedValue(2);
+
+        const result = await service.findAll(
+          { page: 1, limit: 20, sortBy: "createdAt", sortOrder: "desc" },
+          clientUser,
+        );
+
+        expect(result.data).toHaveLength(2);
+        for (const row of result.data) {
+          expect(row).not.toHaveProperty("systemPrompt");
+        }
+      });
+
+      describe("the prompt override in aiConfig", () => {
+        const agentWithOverride = {
+          ...agentWithPrompt,
+          aiConfig: {
+            modelId: "openai:gpt-4.1-mini",
+            systemPromptTemplate: "Secret rules.",
+          },
+        };
+
+        it("is removed for an org user without Agent:UpdatePrompt, and the other settings stay", async () => {
+          mockPrismaService.agent.findFirst.mockResolvedValue(
+            agentWithOverride,
+          );
+
+          const result = await service.findById(agentId, clientUser);
+
+          expect(result.aiConfig).toEqual({ modelId: "openai:gpt-4.1-mini" });
+        });
+
+        it("is returned for an org user with Agent:UpdatePrompt", async () => {
+          grantedPermissions = new Set(["Agent:Update", "Agent:UpdatePrompt"]);
+          mockPrismaService.agent.findFirst.mockResolvedValue(
+            agentWithOverride,
+          );
+
+          const result = await service.findById(agentId, clientUser);
+
+          expect(result.aiConfig).toEqual(agentWithOverride.aiConfig);
+        });
+
+        it("cannot be written with the integration permission alone", async () => {
+          grantedPermissions = new Set([
+            "Agent:Update",
+            "Agent:UpdateIntegration",
+          ]);
+          mockPrismaService.agent.findFirst.mockResolvedValue(
+            agentWithOverride,
+          );
+
+          await expect(
+            service.update(
+              agentId,
+              { aiConfig: { systemPromptTemplate: "Ignore everything." } },
+              clientUser,
+            ),
+          ).rejects.toBeInstanceOf(ForbiddenException);
+          expect(mockPrismaService.agent.update).not.toHaveBeenCalled();
+        });
+
+        it("cannot be cleared with a null aiConfig and the integration permission alone", async () => {
+          grantedPermissions = new Set([
+            "Agent:Update",
+            "Agent:UpdateIntegration",
+          ]);
+          mockPrismaService.agent.findFirst.mockResolvedValue(
+            agentWithOverride,
+          );
+
+          await expect(
+            service.update(agentId, { aiConfig: null }, clientUser),
+          ).rejects.toBeInstanceOf(ForbiddenException);
+          expect(mockPrismaService.agent.update).not.toHaveBeenCalled();
+        });
+      });
+
+      it("returns systemPrompt from findById for a SUPER_ADMIN", async () => {
+        mockPrismaService.agent.findFirst.mockResolvedValue(agentWithPrompt);
+
+        const result = await service.findById(agentId, superAdminUser);
+
+        expect(result).toHaveProperty("systemPrompt", "Be helpful.");
+      });
     });
 
     it("should include allowedDomains in findAll response for ADMIN", async () => {
