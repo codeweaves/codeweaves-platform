@@ -4,7 +4,7 @@
 #   docker build -t klivo-api .
 # Migrations are not run here; CI applies them before the deploy.
 
-ARG NODE_IMAGE=node:24.21.0-trixie-slim
+ARG NODE_IMAGE=node:26.15.0-trixie-slim
 ARG BUN_IMAGE=oven/bun:1.3.9
 
 FROM ${BUN_IMAGE} AS bun
@@ -37,7 +37,7 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN bun install --frozen-lockfile --production --linker hoisted --filter @repo/api
 COPY --from=build /app/node_modules/.prisma node_modules/.prisma
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:9eeb7f5887d0e239e78264b06f7f11d2e14be534050481803a9e4728fcdd278e
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9
 WORKDIR /app
 # The filesystem is read-only for the nonroot user, so no AI trace log file.
 ENV NODE_ENV=production PORT=8080 AI_TRACE_LOG_FILE=0
