@@ -1,8 +1,8 @@
-import { Injectable } from '@nestjs/common';
-import { AppLogger } from '../logger/app-logger';
-import { RedisService } from './redis.service';
-import { RateLimitResult } from './rate-limiter.types';
-import { LocalRateLimiter } from './local-rate-limiter';
+import { Injectable } from "@nestjs/common";
+import { AppLogger } from "../logger/app-logger";
+import { RedisService } from "./redis.service";
+import { RateLimitResult } from "./rate-limiter.types";
+import { LocalRateLimiter } from "./local-rate-limiter";
 
 /** Throttle the "Redis down, using local limiter" warning to one per minute. */
 const FALLBACK_LOG_INTERVAL_MS = 60_000;
@@ -54,14 +54,16 @@ export class RateLimiterService {
       pipeline.zcard(redisKey);
       // 4. Set TTL for cleanup (window in seconds, rounded up)
       pipeline.expire(redisKey, Math.ceil(windowMs / 1000));
-      // 5. Get oldest entry score (for precise retryAfterMs)
-      pipeline.zrange(redisKey, 0, 0, 'WITHSCORES');
+      // 5. Score of the entry that must expire before the next request can
+      // pass. The refused request is counted, so that is the entry `limit`
+      // places from the newest, not the oldest one.
+      pipeline.zrange(redisKey, -limit, -limit, "WITHSCORES");
 
       const results = await pipeline.exec();
 
       if (!results) {
         this.log.warn(
-          'checkRateLimit',
+          "checkRateLimit",
           `Rate limit pipeline returned null for key: ${redisKey} — fail-open`,
         );
         return this.fallback(key, limit, windowMs);
@@ -71,7 +73,7 @@ export class RateLimiterService {
       const zcardResult = results[2];
       if (!zcardResult || zcardResult[0]) {
         this.log.warn(
-          'checkRateLimit',
+          "checkRateLimit",
           `Rate limit ZCARD error for key: ${redisKey} — fail-open`,
         );
         return this.fallback(key, limit, windowMs);
@@ -82,15 +84,15 @@ export class RateLimiterService {
       const resetMs = windowMs;
 
       if (currentCount > limit) {
-        // Calculate precise retryAfterMs from oldest entry in window
+        // Precise retryAfterMs: when the blocking entry leaves the window
         let retryAfterMs = windowMs;
         const zrangeResult = results[4];
         if (zrangeResult && !zrangeResult[0]) {
           const scores = zrangeResult[1] as string[];
           if (scores && scores.length >= 2) {
-            const oldestScore = parseInt(scores[1]!, 10);
-            if (!isNaN(oldestScore)) {
-              retryAfterMs = Math.max(0, oldestScore + windowMs - now);
+            const blockingScore = parseInt(scores[1]!, 10);
+            if (!isNaN(blockingScore)) {
+              retryAfterMs = Math.max(0, blockingScore + windowMs - now);
             }
           }
         }
@@ -111,7 +113,7 @@ export class RateLimiterService {
       };
     } catch (error) {
       this.log.warn(
-        'checkRateLimit',
+        "checkRateLimit",
         `Rate limit check failed for key: ${redisKey} — fail-open: ${
           error instanceof Error ? error.message : String(error)
         }`,
@@ -120,12 +122,16 @@ export class RateLimiterService {
     }
   }
 
-  private fallback(key: string, limit: number, windowMs: number): RateLimitResult {
+  private fallback(
+    key: string,
+    limit: number,
+    windowMs: number,
+  ): RateLimitResult {
     const now = Date.now();
     if (now - this.lastFallbackLogAt > FALLBACK_LOG_INTERVAL_MS) {
       this.lastFallbackLogAt = now;
       this.log.warn(
-        'fallback',
+        "fallback",
         `Redis unavailable — rate limiting on the in-process fallback (per-instance, ${this.local.size} keys tracked)`,
       );
     }
