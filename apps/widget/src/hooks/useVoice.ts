@@ -570,6 +570,8 @@ export function useVoice({
       if (err instanceof DOMException && err.name === "NotAllowedError") {
         message =
           "Microphone access denied. Please allow microphone in your browser settings.";
+      } else if (err instanceof DOMException && err.name === "NotFoundError") {
+        message = "No microphone found. Please connect one and try again.";
       }
       setErrorWithAutoDismiss(message, null);
       onErrorRef.current?.(message);
