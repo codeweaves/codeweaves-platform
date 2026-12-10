@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   AlertTriangle,
@@ -194,10 +193,8 @@ function PriceGroupRows({ group }: { group: PriceGroup }) {
 }
 
 export function PricesPageClient() {
-  const router = useRouter();
-  const { can, isLoading: permsLoading } = usePermissions();
+  const { can } = usePermissions();
   const { setTitle, setActions } = usePageHeader();
-  const canRead = can("Usage:Read");
   const canCreate = can("Price:Create");
   const { data, isLoading, isError, error } = usePriceList();
   const [search, setSearch] = useState("");
@@ -212,10 +209,6 @@ export function PricesPageClient() {
     return () => setActions(null);
   }, [canCreate, setActions]);
 
-  useEffect(() => {
-    if (!permsLoading && !canRead) router.replace("/dashboard");
-  }, [permsLoading, canRead, router]);
-
   const groups = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q || !data) return data?.groups ?? [];
@@ -223,8 +216,6 @@ export function PricesPageClient() {
       `${g.provider} ${g.model} ${g.unit}`.toLowerCase().includes(q),
     );
   }, [data, search]);
-
-  if (permsLoading || !canRead) return null;
 
   return (
     <div className="space-y-6">

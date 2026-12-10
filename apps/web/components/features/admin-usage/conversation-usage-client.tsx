@@ -2,10 +2,8 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { AlertCircle, AlertTriangle, ArrowLeft, Info } from "lucide-react";
 import { usePageHeader } from "@/components/layout/page-header";
-import { usePermissions } from "@/hooks/use-permissions";
 import {
   useConversationUsage,
   type ConversationUsageLine,
@@ -64,10 +62,7 @@ export function ConversationUsageClient({
 }: {
   chatSessionId: string;
 }) {
-  const router = useRouter();
-  const { can, isLoading: permsLoading } = usePermissions();
   const { setTitle } = usePageHeader();
-  const canRead = can("Usage:Read");
   const { data, isLoading, isError, error } =
     useConversationUsage(chatSessionId);
 
@@ -75,12 +70,6 @@ export function ConversationUsageClient({
     setTitle("Conversation cost");
     return () => setTitle("");
   }, [setTitle]);
-
-  useEffect(() => {
-    if (!permsLoading && !canRead) router.replace("/dashboard");
-  }, [permsLoading, canRead, router]);
-
-  if (permsLoading || !canRead) return null;
 
   return (
     <div className="space-y-6">

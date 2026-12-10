@@ -27,7 +27,6 @@ import {
   type UsageFeatureKey,
 } from "@repo/validation";
 import { usePageHeader } from "@/components/layout/page-header";
-import { usePermissions } from "@/hooks/use-permissions";
 import {
   useUnitEconomics,
   useUsageAgents,
@@ -133,19 +132,12 @@ export function UsagePageClient() {
   const routerRef = useRef(router);
   routerRef.current = router;
   const searchParams = useSearchParams();
-  const { can, isLoading: permsLoading } = usePermissions();
   const { setTitle } = usePageHeader();
-
-  const canRead = can("Usage:Read");
 
   useEffect(() => {
     setTitle("Usage & cost");
     return () => setTitle("");
   }, [setTitle]);
-
-  useEffect(() => {
-    if (!permsLoading && !canRead) router.replace("/dashboard");
-  }, [permsLoading, canRead, router]);
 
   // --- Filter state, seeded from the URL so a view can be shared ---
   const [range, setRange] = useState(() => {
@@ -194,9 +186,6 @@ export function UsagePageClient() {
   );
 
   useEffect(() => {
-    // Without access the redirect above owns the URL; a replace here would
-    // run after it and cancel it.
-    if (!canRead) return;
     const params = new URLSearchParams();
     params.set("from", range.from);
     params.set("to", range.to);
@@ -213,7 +202,7 @@ export function UsagePageClient() {
     if (channel) params.set("channel", channel);
     if (billedTo) params.set("billedTo", billedTo);
     routerRef.current.replace(`?${params.toString()}`, { scroll: false });
-  }, [canRead, range, org, agent, provider, feature, channel, billedTo]);
+  }, [range, org, agent, provider, feature, channel, billedTo]);
 
   // All six requests start together; none waits on another.
   const summary = useUsageSummary(filters);
@@ -253,8 +242,6 @@ export function UsagePageClient() {
       clear: () => setProvider(undefined),
     },
   ].filter(Boolean) as Array<{ key: string; label: string; clear: () => void }>;
-
-  if (permsLoading || !canRead) return <UsagePageSkeleton />;
 
   const s = summary.data;
   const fx = s?.fx;

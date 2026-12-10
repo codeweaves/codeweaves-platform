@@ -1,7 +1,8 @@
-'use client';
+"use client";
 
-import { useState } from 'react';
-import Link from 'next/link';
+import { useState } from "react";
+import Link from "next/link";
+import { AgentEditorLink } from "@/components/features/agents/agent-editor-link";
 import {
   AlertCircle,
   ArrowLeft,
@@ -12,20 +13,20 @@ import {
   Loader2,
   MessageSquare,
   User,
-} from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-} from '@/components/ui/collapsible';
-import { useConversation } from '@/hooks/use-conversations';
-import { useTabVisible } from '@/hooks/use-tab-visible';
-import { ConversationTranscript } from './conversation-transcript';
-import { cn } from '@/lib/utils';
-import { visitorLabel } from '@/lib/visitor-label';
-import { CONVERSATIONS_POLL_MS } from './conversations-refresh';
+} from "@/components/ui/collapsible";
+import { useConversation } from "@/hooks/use-conversations";
+import { useTabVisible } from "@/hooks/use-tab-visible";
+import { ConversationTranscript } from "./conversation-transcript";
+import { cn } from "@/lib/utils";
+import { visitorLabel } from "@/lib/visitor-label";
+import { CONVERSATIONS_POLL_MS } from "./conversations-refresh";
 
 interface ConversationDetailPaneProps {
   sessionId: string | null;
@@ -33,9 +34,9 @@ interface ConversationDetailPaneProps {
 }
 
 function formatDuration(startIso: string, endIso: string | null): string {
-  if (!endIso) return '-';
+  if (!endIso) return "-";
   const ms = new Date(endIso).getTime() - new Date(startIso).getTime();
-  if (!Number.isFinite(ms) || ms <= 0) return '-';
+  if (!Number.isFinite(ms) || ms <= 0) return "-";
   const sec = Math.round(ms / 1000);
   if (sec < 60) return `${sec}s`;
   const min = Math.floor(sec / 60);
@@ -47,15 +48,15 @@ function formatDuration(startIso: string, endIso: string | null): string {
 }
 
 function formatFull(iso: string | null): string {
-  if (!iso) return '-';
+  if (!iso) return "-";
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
   });
 }
 
@@ -93,15 +94,19 @@ export function ConversationDetailPane({
   // Auto-refresh alongside the list, paused while the tab is hidden. The hook
   // itself stops polling once the conversation is no longer ACTIVE.
   const isTabVisible = useTabVisible();
-  const { data: conv, isLoading, isError, error } = useConversation(
-    sessionId ?? undefined,
-    { refetchInterval: isTabVisible ? CONVERSATIONS_POLL_MS : false },
-  );
+  const {
+    data: conv,
+    isLoading,
+    isError,
+    error,
+  } = useConversation(sessionId ?? undefined, {
+    refetchInterval: isTabVisible ? CONVERSATIONS_POLL_MS : false,
+  });
   const [summaryOpen, setSummaryOpen] = useState(false);
 
   if (!sessionId) {
     return (
-      <div className={cn('flex h-full flex-col bg-card', className)}>
+      <div className={cn("flex h-full flex-col bg-card", className)}>
         <EmptyState />
       </div>
     );
@@ -109,24 +114,36 @@ export function ConversationDetailPane({
 
   if (isLoading) {
     return (
-      <div className={cn('flex h-full items-center justify-center bg-card', className)}>
+      <div
+        className={cn(
+          "flex h-full items-center justify-center bg-card",
+          className,
+        )}
+      >
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     );
   }
 
   if (isError || !conv) {
-    const isNotFound = error?.message?.toLowerCase().includes('not found');
+    const isNotFound = error?.message?.toLowerCase().includes("not found");
     return (
-      <div className={cn('flex h-full flex-col items-center justify-center gap-3 bg-card p-12 text-center', className)}>
+      <div
+        className={cn(
+          "flex h-full flex-col items-center justify-center gap-3 bg-card p-12 text-center",
+          className,
+        )}
+      >
         <AlertCircle className="size-8 text-muted-foreground/60" />
         <div className="text-base font-medium">
-          {isNotFound ? 'Conversation not found' : 'Failed to load conversation'}
+          {isNotFound
+            ? "Conversation not found"
+            : "Failed to load conversation"}
         </div>
         <div className="text-sm text-muted-foreground">
           {isNotFound
-            ? 'It may have been deleted or belong to a different organization.'
-            : 'Please try again in a moment.'}
+            ? "It may have been deleted or belong to a different organization."
+            : "Please try again in a moment."}
         </div>
         <Button variant="outline" size="sm" asChild>
           <Link href="/dashboard/conversations">
@@ -141,7 +158,7 @@ export function ConversationDetailPane({
   const duration = formatDuration(conv.createdAt, conv.lastMessageAt);
 
   return (
-    <div className={cn('flex h-full flex-col bg-card', className)}>
+    <div className={cn("flex h-full flex-col bg-card", className)}>
       {/* Compact header */}
       <div className="shrink-0 border-b bg-card px-4 py-3 md:px-6">
         <div className="flex items-start gap-3">
@@ -154,11 +171,11 @@ export function ConversationDetailPane({
               )}
               <Badge
                 variant={
-                  conv.source === 'WHATSAPP'
-                    ? 'success'
-                    : conv.source === 'DEMO'
-                      ? 'secondary'
-                      : 'default'
+                  conv.source === "WHATSAPP"
+                    ? "success"
+                    : conv.source === "DEMO"
+                      ? "secondary"
+                      : "default"
                 }
                 className="text-[10px]"
               >
@@ -172,12 +189,13 @@ export function ConversationDetailPane({
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
               <HeaderStat icon={Bot}>
-                <Link
-                  href={`/dashboard/agents/${conv.agent.id}`}
+                <AgentEditorLink
+                  agentId={conv.agent.id}
                   className="hover:underline"
+                  plainClassName=""
                 >
                   {conv.agent.name}
-                </Link>
+                </AgentEditorLink>
               </HeaderStat>
               {/* A hashed IP is hidden as noise; a WhatsApp phone number is
                   shown — it's the identifier support and the DPDP erasure
@@ -186,13 +204,19 @@ export function ConversationDetailPane({
                 {visitorLabel(conv.source, conv.visitorId)}
               </HeaderStat>
               <HeaderStat icon={Clock}>{duration}</HeaderStat>
-              <HeaderStat icon={Clock}>Started {formatFull(conv.createdAt)}</HeaderStat>
+              <HeaderStat icon={Clock}>
+                Started {formatFull(conv.createdAt)}
+              </HeaderStat>
             </div>
           </div>
         </div>
 
         {conv.summary && (
-          <Collapsible open={summaryOpen} onOpenChange={setSummaryOpen} className="mt-3">
+          <Collapsible
+            open={summaryOpen}
+            onOpenChange={setSummaryOpen}
+            className="mt-3"
+          >
             <CollapsibleTrigger className="inline-flex items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground">
               {summaryOpen ? (
                 <ChevronDown className="size-3" />

@@ -43,6 +43,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { useOrganizations } from "@/hooks/use-organizations";
 import { formatDate } from "@/lib/utils";
 import { EmbedCodeDialog } from "./embed-code-dialog";
+import { useEditorSections } from "./agent-editor/agent-editor-sidebar";
 import { toast } from "sonner";
 
 const SORTABLE_COLUMNS: Record<string, string> = {
@@ -60,6 +61,7 @@ export function AgentsDataTable({ emptyAction }: AgentsDataTableProps) {
   const { can } = usePermissions();
   const isAdmin = can("Agent:Delete");
   const canListOrganizations = can("Organization:ReadAll");
+  const canOpenEditor = useEditorSections().length > 0;
 
   const [fetchParams, setFetchParams] = useState<DataTableFetchParams>({
     page: 0,
@@ -136,14 +138,17 @@ export function AgentsDataTable({ emptyAction }: AgentsDataTableProps) {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title="Name" />
       ),
-      cell: ({ row }) => (
-        <Link
-          href={`/dashboard/agents/${row.original.id}`}
-          className="font-medium text-primary hover:underline"
-        >
-          {row.getValue("name")}
-        </Link>
-      ),
+      cell: ({ row }) =>
+        canOpenEditor ? (
+          <Link
+            href={`/dashboard/agents/${row.original.id}`}
+            className="font-medium text-primary hover:underline"
+          >
+            {row.getValue("name")}
+          </Link>
+        ) : (
+          <span className="font-medium">{row.getValue("name")}</span>
+        ),
     },
     // Organization column only for admins
     ...(isAdmin
@@ -188,20 +193,24 @@ export function AgentsDataTable({ emptyAction }: AgentsDataTableProps) {
         return (
           <TooltipProvider>
             <div className="flex items-center justify-center gap-1">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    aria-label={`Edit ${agent.name}`}
-                    onClick={() => router.push(`/dashboard/agents/${agent.id}`)}
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Edit</TooltipContent>
-              </Tooltip>
+              {canOpenEditor && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8"
+                      aria-label={`Edit ${agent.name}`}
+                      onClick={() =>
+                        router.push(`/dashboard/agents/${agent.id}`)
+                      }
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Edit</TooltipContent>
+                </Tooltip>
+              )}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button

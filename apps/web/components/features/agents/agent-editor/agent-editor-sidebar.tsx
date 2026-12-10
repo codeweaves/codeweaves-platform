@@ -15,6 +15,7 @@ import {
   Headset,
   ShieldCheck,
 } from "lucide-react";
+import { useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/hooks/use-permissions";
 
@@ -33,7 +34,7 @@ export type CategoryId =
   | "humanHandover"
   | "consent";
 
-interface Category {
+export interface Category {
   id: CategoryId;
   title: string;
   icon: React.ReactNode;
@@ -142,6 +143,12 @@ const allCategories: Category[] = [
   },
 ];
 
+/** The editor sections this user may open, in display order. */
+export function useEditorSections(): Category[] {
+  const { can } = usePermissions();
+  return useMemo(() => allCategories.filter((cat) => can(cat.requires)), [can]);
+}
+
 interface AgentEditorSidebarProps {
   selectedCategory: CategoryId;
   onCategoryChange: (category: CategoryId) => void;
@@ -151,9 +158,7 @@ export function AgentEditorSidebar({
   selectedCategory,
   onCategoryChange,
 }: AgentEditorSidebarProps) {
-  const { can } = usePermissions();
-
-  const categories = allCategories.filter((cat) => can(cat.requires));
+  const categories = useEditorSections();
 
   return (
     <div className="flex h-full w-64 shrink-0 flex-col border-r bg-background">

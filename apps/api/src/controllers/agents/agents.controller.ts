@@ -197,6 +197,7 @@ export class AgentsController {
     // section, while a super admin saw the same agent's fields fine.
     const granted = this.catalog.resolvePermissions(user.roleKeys ?? []);
     const canReadDataFields = granted.has("AgentDataField:Read");
+    const canReadKnowledge = granted.has("AgentKnowledge:Read");
 
     // Anything the caller cannot read resolves to null/[] so the sensitive value
     // never reaches them — the same boundary the editor sidebar draws, applied
@@ -204,7 +205,9 @@ export class AgentsController {
     const [themeResult, knowledgeResult, dataFieldsResult] =
       await Promise.allSettled([
         this.themesService.getTheme(id, user),
-        this.knowledgeService.get(id, user),
+        canReadKnowledge
+          ? this.knowledgeService.get(id, user)
+          : Promise.resolve(null),
         canReadDataFields
           ? this.dataFieldsService.list(id, user)
           : Promise.resolve([]),
@@ -214,7 +217,7 @@ export class AgentsController {
       agent,
       // Theme: null when none yet — widget falls back to defaults client-side.
       theme: themeResult.status === "fulfilled" ? themeResult.value : null,
-      // Knowledge: null when no record. Editor treats null + empty-string the same.
+      // Knowledge: null when no record, and without AgentKnowledge:Read.
       knowledge:
         knowledgeResult.status === "fulfilled" ? knowledgeResult.value : null,
       // Data-capture field definitions; empty array without AgentDataField:Read.
