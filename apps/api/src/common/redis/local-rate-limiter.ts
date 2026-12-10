@@ -1,4 +1,4 @@
-import type { RateLimitResult } from './rate-limiter.types';
+import type { RateLimitResult } from "./rate-limiter.types";
 
 /**
  * In-process sliding-window limiter. The FALLBACK for RateLimiterService when
@@ -17,12 +17,15 @@ import type { RateLimitResult } from './rate-limiter.types';
  *     capped; past the cap the OLDEST key is evicted (a busy key is re-created
  *     on its next request, so eviction only ever loosens, never blocks).
  *   - Same semantics as the Redis path: the current request is counted before
- *     the comparison, `remaining` excludes it, `retryAfterMs` is derived from
- *     the oldest timestamp still in the window.
+ *     the comparison, `remaining` excludes it, `retryAfterMs` is the time until
+ *     the next request would pass.
  */
 export class LocalRateLimiter {
   /** Per key: hit timestamps (insertion order) + that key's own window. */
-  private readonly windows = new Map<string, { hits: number[]; windowMs: number }>();
+  private readonly windows = new Map<
+    string,
+    { hits: number[]; windowMs: number }
+  >();
   private checksSinceSweep = 0;
 
   constructor(
@@ -41,7 +44,11 @@ export class LocalRateLimiter {
     let hits: number[];
     if (existing) {
       let firstValid = 0;
-      while (firstValid < existing.length && existing[firstValid]! <= windowStart) firstValid++;
+      while (
+        firstValid < existing.length &&
+        existing[firstValid]! <= windowStart
+      )
+        firstValid++;
       hits = firstValid === 0 ? existing : existing.slice(firstValid);
     } else {
       hits = [];
@@ -56,11 +63,13 @@ export class LocalRateLimiter {
 
     const count = hits.length;
     if (count > limit) {
-      const oldest = hits[0]!;
+      // The refused hit is counted, so the next request passes only once
+      // every hit up to this one has left the window.
+      const lastBlocking = hits[count - limit]!;
       return {
         allowed: false,
         remaining: 0,
-        retryAfterMs: Math.max(0, oldest + windowMs - now),
+        retryAfterMs: Math.max(0, lastBlocking + windowMs - now),
         resetMs: windowMs,
       };
     }
@@ -83,7 +92,8 @@ export class LocalRateLimiter {
     this.checksSinceSweep = 0;
     for (const [key, entry] of this.windows) {
       const last = entry.hits[entry.hits.length - 1];
-      if (last === undefined || last <= now - entry.windowMs) this.windows.delete(key);
+      if (last === undefined || last <= now - entry.windowMs)
+        this.windows.delete(key);
     }
   }
 

@@ -1,6 +1,6 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { RateLimiterService } from '../../../src/common/redis/rate-limiter.service';
-import { RedisService } from '../../../src/common/redis/redis.service';
+import { Test, TestingModule } from "@nestjs/testing";
+import { RateLimiterService } from "../../../src/common/redis/rate-limiter.service";
+import { RedisService } from "../../../src/common/redis/redis.service";
 
 const createMockPipeline = (execFn: jest.Mock) => ({
   zremrangebyscore: jest.fn().mockReturnThis(),
@@ -30,7 +30,7 @@ const pipelineResults = (
   ], // zrange WITHSCORES
 ];
 
-describe('RateLimiterService', () => {
+describe("RateLimiterService", () => {
   let service: RateLimiterService;
   let mockPipelineExec: jest.Mock;
   let mockPipeline: MockPipeline;
@@ -55,12 +55,12 @@ describe('RateLimiterService', () => {
     service = module.get<RateLimiterService>(RateLimiterService);
   });
 
-  describe('checkRateLimit', () => {
-    it('should allow request when within limit', async () => {
+  describe("checkRateLimit", () => {
+    it("should allow request when within limit", async () => {
       mockPipelineExec.mockResolvedValue(pipelineResults(3));
 
       const result = await service.checkRateLimit(
-        'user:123:/api/test',
+        "user:123:/api/test",
         10,
         60_000,
       );
@@ -71,13 +71,13 @@ describe('RateLimiterService', () => {
       expect(result.resetMs).toBe(60_000);
     });
 
-    it('should block request when exceeding limit', async () => {
+    it("should block request when exceeding limit", async () => {
       const now = Date.now();
       const oldestScore = now - 30_000; // 30s ago
       mockPipelineExec.mockResolvedValue(pipelineResults(11, oldestScore));
 
       const result = await service.checkRateLimit(
-        'user:123:/api/test',
+        "user:123:/api/test",
         10,
         60_000,
       );
@@ -89,11 +89,11 @@ describe('RateLimiterService', () => {
       expect(result.retryAfterMs).toBeLessThanOrEqual(60_000);
     });
 
-    it('should return remaining=0 when at exact limit', async () => {
+    it("should return remaining=0 when at exact limit", async () => {
       mockPipelineExec.mockResolvedValue(pipelineResults(10));
 
       const result = await service.checkRateLimit(
-        'user:123:/api/test',
+        "user:123:/api/test",
         10,
         60_000,
       );
@@ -102,36 +102,36 @@ describe('RateLimiterService', () => {
       expect(result.remaining).toBe(0);
     });
 
-    it('should use correct Redis key pattern', async () => {
+    it("should use correct Redis key pattern", async () => {
       mockPipelineExec.mockResolvedValue(pipelineResults(1));
 
-      await service.checkRateLimit('user:456:/api/orgs', 100, 60_000);
+      await service.checkRateLimit("user:456:/api/orgs", 100, 60_000);
 
       expect(mockPipeline.zremrangebyscore).toHaveBeenCalledWith(
-        'rate_limit:user:456:/api/orgs',
+        "rate_limit:user:456:/api/orgs",
         0,
         expect.any(Number),
       );
     });
 
-    it('should set correct TTL based on window (rounded up)', async () => {
+    it("should set correct TTL based on window (rounded up)", async () => {
       mockPipelineExec.mockResolvedValue(pipelineResults(1));
 
-      await service.checkRateLimit('key', 10, 90_000); // 90s window
+      await service.checkRateLimit("key", 10, 90_000); // 90s window
 
       expect(mockPipeline.expire).toHaveBeenCalledWith(
-        'rate_limit:key',
+        "rate_limit:key",
         90, // ceil(90000/1000) = 90
       );
     });
 
-    describe('retryAfterMs precision', () => {
-      it('should calculate precise retryAfterMs from oldest entry', async () => {
+    describe("retryAfterMs precision", () => {
+      it("should calculate precise retryAfterMs from oldest entry", async () => {
         const now = Date.now();
         const oldestScore = now - 20_000; // oldest entry is 20s ago
         mockPipelineExec.mockResolvedValue(pipelineResults(11, oldestScore));
 
-        const result = await service.checkRateLimit('key', 10, 60_000);
+        const result = await service.checkRateLimit("key", 10, 60_000);
 
         expect(result.allowed).toBe(false);
         // oldestScore + 60000 - now ≈ 40000ms
@@ -139,7 +139,22 @@ describe('RateLimiterService', () => {
         expect(result.retryAfterMs).toBeLessThanOrEqual(40_100);
       });
 
-      it('should fall back to windowMs when zrange result is empty', async () => {
+      it("should read the entry that must expire before the next request can pass", async () => {
+        mockPipelineExec.mockResolvedValue(
+          pipelineResults(11, Date.now() - 20_000),
+        );
+
+        await service.checkRateLimit("key", 10, 60_000);
+
+        expect(mockPipeline.zrange).toHaveBeenCalledWith(
+          "rate_limit:key",
+          -10,
+          -10,
+          "WITHSCORES",
+        );
+      });
+
+      it("should fall back to windowMs when zrange result is empty", async () => {
         mockPipelineExec.mockResolvedValue([
           [null, 0],
           [null, 1],
@@ -148,47 +163,51 @@ describe('RateLimiterService', () => {
           [null, []], // empty zrange
         ]);
 
-        const result = await service.checkRateLimit('key', 10, 60_000);
+        const result = await service.checkRateLimit("key", 10, 60_000);
 
         expect(result.allowed).toBe(false);
         expect(result.retryAfterMs).toBe(60_000);
       });
 
-      it('should fall back to windowMs when zrange errors', async () => {
+      it("should fall back to windowMs when zrange errors", async () => {
         mockPipelineExec.mockResolvedValue([
           [null, 0],
           [null, 1],
           [null, 11],
           [null, 1],
-          [new Error('ZRANGE failed'), null], // zrange error
+          [new Error("ZRANGE failed"), null], // zrange error
         ]);
 
-        const result = await service.checkRateLimit('key', 10, 60_000);
+        const result = await service.checkRateLimit("key", 10, 60_000);
 
         expect(result.allowed).toBe(false);
         expect(result.retryAfterMs).toBe(60_000);
       });
     });
 
-    describe('Redis unavailable: in-process fallback (not fail-open)', () => {
-      it('still counts the request when pipeline exec throws', async () => {
-        mockPipelineExec.mockRejectedValue(new Error('Redis connection refused'));
+    describe("Redis unavailable: in-process fallback (not fail-open)", () => {
+      it("still counts the request when pipeline exec throws", async () => {
+        mockPipelineExec.mockRejectedValue(
+          new Error("Redis connection refused"),
+        );
 
-        const result = await service.checkRateLimit('key', 10, 60_000);
+        const result = await service.checkRateLimit("key", 10, 60_000);
 
         expect(result.allowed).toBe(true);
         expect(result.remaining).toBe(9); // counted locally, not waved through
         expect(result.retryAfterMs).toBe(0);
       });
 
-      it('blocks once the local window is full', async () => {
-        mockPipelineExec.mockRejectedValue(new Error('Redis connection refused'));
+      it("blocks once the local window is full", async () => {
+        mockPipelineExec.mockRejectedValue(
+          new Error("Redis connection refused"),
+        );
 
         for (let i = 0; i < 10; i++) {
-          const r = await service.checkRateLimit('device:abc', 10, 60_000);
+          const r = await service.checkRateLimit("device:abc", 10, 60_000);
           expect(r.allowed).toBe(true);
         }
-        const blocked = await service.checkRateLimit('device:abc', 10, 60_000);
+        const blocked = await service.checkRateLimit("device:abc", 10, 60_000);
 
         expect(blocked.allowed).toBe(false);
         expect(blocked.remaining).toBe(0);
@@ -196,62 +215,63 @@ describe('RateLimiterService', () => {
         expect(blocked.retryAfterMs).toBeLessThanOrEqual(60_000);
       });
 
-      it('keeps keys independent on the fallback path', async () => {
-        mockPipelineExec.mockRejectedValue(new Error('down'));
+      it("keeps keys independent on the fallback path", async () => {
+        mockPipelineExec.mockRejectedValue(new Error("down"));
 
-        for (let i = 0; i < 10; i++) await service.checkRateLimit('a', 10, 60_000);
-        const other = await service.checkRateLimit('b', 10, 60_000);
+        for (let i = 0; i < 10; i++)
+          await service.checkRateLimit("a", 10, 60_000);
+        const other = await service.checkRateLimit("b", 10, 60_000);
 
         expect(other.allowed).toBe(true);
         expect(other.remaining).toBe(9);
       });
 
-      it('falls back when pipeline returns null', async () => {
+      it("falls back when pipeline returns null", async () => {
         mockPipelineExec.mockResolvedValue(null);
 
-        const result = await service.checkRateLimit('key', 10, 60_000);
+        const result = await service.checkRateLimit("key", 10, 60_000);
 
         expect(result.allowed).toBe(true);
         expect(result.remaining).toBe(9);
       });
 
-      it('falls back when ZCARD result has an error', async () => {
+      it("falls back when ZCARD result has an error", async () => {
         mockPipelineExec.mockResolvedValue([
           [null, 0],
           [null, 1],
-          [new Error('ZCARD failed'), null],
+          [new Error("ZCARD failed"), null],
           [null, 1],
           [null, []],
         ]);
 
-        const result = await service.checkRateLimit('key', 10, 60_000);
+        const result = await service.checkRateLimit("key", 10, 60_000);
 
         expect(result.allowed).toBe(true);
         expect(result.remaining).toBe(9);
       });
 
-      it('falls back when pipeline throws a non-Error', async () => {
-        mockPipelineExec.mockRejectedValue('string error');
+      it("falls back when pipeline throws a non-Error", async () => {
+        mockPipelineExec.mockRejectedValue("string error");
 
-        const result = await service.checkRateLimit('key', 10, 60_000);
+        const result = await service.checkRateLimit("key", 10, 60_000);
 
         expect(result.allowed).toBe(true);
       });
 
-      it('falls back when the Redis client itself is unavailable (pipeline() throws)', async () => {
+      it("falls back when the Redis client itself is unavailable (pipeline() throws)", async () => {
         mockRedisService.pipeline.mockImplementation(() => {
-          throw new Error('Redis client not initialised');
+          throw new Error("Redis client not initialised");
         });
 
-        const result = await service.checkRateLimit('key', 3, 60_000);
+        const result = await service.checkRateLimit("key", 3, 60_000);
 
         expect(result.allowed).toBe(true);
         expect(result.remaining).toBe(2);
       });
     });
 
-    describe('sliding window correctness', () => {
-      it('should remove expired entries before counting', async () => {
+    describe("sliding window correctness", () => {
+      it("should remove expired entries before counting", async () => {
         const now = Date.now();
         const windowMs = 60_000;
 
@@ -263,28 +283,28 @@ describe('RateLimiterService', () => {
           [null, []],
         ]);
 
-        const result = await service.checkRateLimit('key', 10, windowMs);
+        const result = await service.checkRateLimit("key", 10, windowMs);
 
         expect(result.allowed).toBe(true);
         expect(result.remaining).toBe(8); // 10 - 2
 
         expect(mockPipeline.zremrangebyscore).toHaveBeenCalledWith(
-          'rate_limit:key',
+          "rate_limit:key",
           0,
           expect.any(Number),
         );
 
-        const windowStart =
-          mockPipeline.zremrangebyscore.mock.calls[0][2] as number;
+        const windowStart = mockPipeline.zremrangebyscore.mock
+          .calls[0][2] as number;
         expect(windowStart).toBeGreaterThanOrEqual(now - windowMs - 100);
         expect(windowStart).toBeLessThanOrEqual(now - windowMs + 100);
       });
 
-      it('should add current request with timestamp as score', async () => {
+      it("should add current request with timestamp as score", async () => {
         mockPipelineExec.mockResolvedValue(pipelineResults(1));
 
         const before = Date.now();
-        await service.checkRateLimit('key', 10, 60_000);
+        await service.checkRateLimit("key", 10, 60_000);
         const after = Date.now();
 
         const score = mockPipeline.zadd.mock.calls[0][1] as number;
