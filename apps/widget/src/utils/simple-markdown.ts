@@ -11,34 +11,85 @@
 /** Escape HTML special characters */
 function escapeHtml(text: string): string {
   return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+const LINK_STYLE = "color:#2563eb;text-decoration:underline;";
+
+function anchor(href: string, label: string): string {
+  return `<a href="${href}" target="_blank" rel="noopener noreferrer" style="${LINK_STYLE}">${label}</a>`;
+}
+
+/**
+ * A bare URL runs to the next space or non-ASCII character, and stops before
+ * an escaped quote or angle bracket. Sentence punctuation at its end is not
+ * part of it, and neither is a closing bracket the URL never opened.
+ */
+const BARE_URL = /https?:\/\/(?:(?!&quot;|&lt;|&gt;)[\x21-\x7E])+/g;
+
+function splitTrailingPunctuation(url: string): [string, string] {
+  let cut = url.length;
+  while (cut > 0) {
+    const ch = url[cut - 1]!;
+    if (/[.,;:!?'*_]/.test(ch)) cut--;
+    else if (ch === ")" && !url.slice(0, cut).includes("(")) cut--;
+    else if (ch === "]" && !url.slice(0, cut).includes("[")) cut--;
+    else break;
+  }
+  return [url.slice(0, cut), url.slice(cut)];
 }
 
 /** Convert inline markdown (bold, italic, code, links) to HTML */
 function parseInline(text: string): string {
-  let result = escapeHtml(text);
+  // Code and links are swapped for placeholders while emphasis is parsed, so
+  // an underscore or asterisk inside a URL or a code span is never read as
+  // italic or bold. U+E000 is a private-use character with no meaning in a message, so it marks
+  // them.
+  const held: string[] = [];
+  const hold = (html: string): string => `\uE000${held.push(html) - 1}\uE000`;
 
-  // Code (backticks) — must be before bold/italic to avoid conflicts
-  result = result.replace(/`([^`]+)`/g, '<code style="background:#f3f4f6;padding:1px 4px;border-radius:3px;font-size:0.85em;">$1</code>');
+  let result = escapeHtml(text.replace(/\uE000/g, ""));
 
-  // Bold (**text** or __text__)
-  result = result.replace(/\*\*(.+?)\*\*/g, '<strong style="font-weight:600;">$1</strong>');
-  result = result.replace(/__(.+?)__/g, '<strong style="font-weight:600;">$1</strong>');
-
-  // Italic (*text* or _text_) — avoid matching inside bold
-  result = result.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
-  result = result.replace(/(?<!_)_([^_]+)_(?!_)/g, '<em>$1</em>');
+  result = result.replace(/`([^`]+)`/g, (_m, code: string) =>
+    hold(
+      `<code style="background:#f3f4f6;padding:1px 4px;border-radius:3px;font-size:0.85em;">${code}</code>`,
+    ),
+  );
 
   // Links [text](url) — only allow http(s) URLs
   result = result.replace(
     /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:underline;">$1</a>',
+    (_m, label: string, href: string) => hold(anchor(href, label)),
   );
 
-  return result;
+  result = result.replace(BARE_URL, (match) => {
+    const [url, rest] = splitTrailingPunctuation(match);
+    return url.length > "https://".length
+      ? hold(anchor(url, url)) + rest
+      : match;
+  });
+
+  // Bold (**text** or __text__)
+  result = result.replace(
+    /\*\*(.+?)\*\*/g,
+    '<strong style="font-weight:600;">$1</strong>',
+  );
+  result = result.replace(
+    /__(.+?)__/g,
+    '<strong style="font-weight:600;">$1</strong>',
+  );
+
+  // Italic (*text* or _text_) — avoid matching inside bold
+  result = result.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>");
+  result = result.replace(/(?<!_)_([^_]+)_(?!_)/g, "<em>$1</em>");
+
+  return result.replace(
+    /\uE000(\d+)\uE000/g,
+    (_m, i: string) => held[Number(i)] ?? "",
+  );
 }
 
 /**
@@ -60,7 +111,7 @@ export function stripTrailingIncompleteMarkdown(text: string): string {
 
   // Unclosed link / image: cut back to its opening bracket. A bare "[text]"
   // with nothing following is legitimate prose and stays.
-  const bracket = out.lastIndexOf('[');
+  const bracket = out.lastIndexOf("[");
   if (bracket !== -1) {
     const tail = out.slice(bracket);
     // `(?:$|[^(])` — a bracketed phrase that ENDS the text is finished prose,
@@ -70,16 +121,19 @@ export function stripTrailingIncompleteMarkdown(text: string): string {
       /^\[[^\]]*\]\([^)]*\)/.test(tail) || /^\[[^\]]*\](?:$|[^(])/.test(tail);
     if (!complete) {
       // Include the "!" of an image so "![alt" doesn't leave a dangling "!".
-      out = out.slice(0, bracket > 0 && out[bracket - 1] === '!' ? bracket - 1 : bracket);
+      out = out.slice(
+        0,
+        bracket > 0 && out[bracket - 1] === "!" ? bracket - 1 : bracket,
+      );
     }
   }
 
   // Unterminated code fence, then an odd backtick (an inline span still open).
-  const fences = out.split('```').length - 1;
+  const fences = out.split("```").length - 1;
   if (fences % 2 === 1) {
-    out = out.slice(0, out.lastIndexOf('```'));
+    out = out.slice(0, out.lastIndexOf("```"));
   } else if ((out.match(/`/g) ?? []).length % 2 === 1) {
-    out = out.slice(0, out.lastIndexOf('`'));
+    out = out.slice(0, out.lastIndexOf("`"));
   }
 
   return out;
@@ -87,16 +141,22 @@ export function stripTrailingIncompleteMarkdown(text: string): string {
 
 /** Parse markdown text into safe HTML string */
 export function renderMarkdown(text: string): string {
-  if (!text) return '';
+  if (!text) return "";
 
-  const lines = text.split('\n');
+  const lines = text.split("\n");
   const htmlParts: string[] = [];
   let inUl = false;
   let inOl = false;
 
   function closeList(): void {
-    if (inUl) { htmlParts.push('</ul>'); inUl = false; }
-    if (inOl) { htmlParts.push('</ol>'); inOl = false; }
+    if (inUl) {
+      htmlParts.push("</ul>");
+      inUl = false;
+    }
+    if (inOl) {
+      htmlParts.push("</ol>");
+      inOl = false;
+    }
   }
 
   for (const line of lines) {
@@ -107,10 +167,14 @@ export function renderMarkdown(text: string): string {
     if (ulMatch) {
       if (!inUl) {
         closeList();
-        htmlParts.push('<ul style="list-style:disc;padding-left:1.25rem;margin:0.25rem 0;">');
+        htmlParts.push(
+          '<ul style="list-style:disc;padding-left:1.25rem;margin:0.25rem 0;">',
+        );
         inUl = true;
       }
-      htmlParts.push(`<li style="margin:2px 0;">${parseInline(ulMatch[1]!)}</li>`);
+      htmlParts.push(
+        `<li style="margin:2px 0;">${parseInline(ulMatch[1]!)}</li>`,
+      );
       continue;
     }
 
@@ -119,10 +183,14 @@ export function renderMarkdown(text: string): string {
     if (olMatch) {
       if (!inOl) {
         closeList();
-        htmlParts.push('<ol style="list-style:decimal;padding-left:1.25rem;margin:0.25rem 0;">');
+        htmlParts.push(
+          '<ol style="list-style:decimal;padding-left:1.25rem;margin:0.25rem 0;">',
+        );
         inOl = true;
       }
-      htmlParts.push(`<li style="margin:2px 0;">${parseInline(olMatch[1]!)}</li>`);
+      htmlParts.push(
+        `<li style="margin:2px 0;">${parseInline(olMatch[1]!)}</li>`,
+      );
       continue;
     }
 
@@ -131,7 +199,7 @@ export function renderMarkdown(text: string): string {
 
     // Empty line = paragraph break
     if (!trimmed) {
-      htmlParts.push('<br/>');
+      htmlParts.push("<br/>");
       continue;
     }
 
@@ -140,5 +208,5 @@ export function renderMarkdown(text: string): string {
   }
 
   closeList();
-  return htmlParts.join('');
+  return htmlParts.join("");
 }
