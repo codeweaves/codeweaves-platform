@@ -12,6 +12,51 @@ describe("TokenCounterService", () => {
     service = moduleRef.get(TokenCounterService);
   });
 
+  describe("countDocumentTokens()", () => {
+    // The unbounded encoder needs over two minutes for these inputs; the bounded
+    // one needs about half a second. The budget sits far from both so a loaded
+    // CI machine does not fail it.
+    const UNBROKEN_TEXT_BUDGET_MS = 20_000;
+
+    const prose =
+      "Klivo answers visitor questions, captures leads and hands over to a human. ".repeat(
+        400,
+      );
+
+    it("returns 0 for empty input", async () => {
+      expect(await service.countDocumentTokens("")).toBe(0);
+    });
+
+    it("matches the plain count on ordinary text", async () => {
+      const exact = service.countTokens(prose);
+      const counted = await service.countDocumentTokens(prose);
+      expect(Math.abs(counted - exact)).toBeLessThanOrEqual(exact * 0.01);
+    });
+
+    it.each([
+      ["letters with no space", "a".repeat(30_000)],
+      ["whitespace only", " ".repeat(30_000)],
+      ["one long line of symbols", "=-".repeat(15_000)],
+    ])(
+      "counts %s within the time budget",
+      async (_label, text) => {
+        const started = Date.now();
+        const counted = await service.countDocumentTokens(text);
+        expect(counted).toBeGreaterThan(0);
+        expect(Date.now() - started).toBeLessThan(UNBROKEN_TEXT_BUDGET_MS);
+      },
+      UNBROKEN_TEXT_BUDGET_MS * 2,
+    );
+
+    it("lets other work run while it counts a large document", async () => {
+      let turns = 0;
+      const ticker = setInterval(() => turns++, 1);
+      await service.countDocumentTokens("a".repeat(200_000));
+      clearInterval(ticker);
+      expect(turns).toBeGreaterThan(1);
+    });
+  });
+
   describe("countTokens()", () => {
     it("returns 0 for empty input", () => {
       expect(service.countTokens("")).toBe(0);

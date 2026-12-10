@@ -1,5 +1,6 @@
-import { AuthGuard } from '@/components/features/auth/auth-guard';
-import { DashboardShell } from '@/components/layout/dashboard-shell';
+import { AuthGuard } from "@/components/features/auth/auth-guard";
+import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { RoutePermissionGuard } from "@/components/layout/route-permission-guard";
 
 export default function ProtectedLayout({
   children,
@@ -8,7 +9,9 @@ export default function ProtectedLayout({
 }) {
   return (
     <AuthGuard>
-      <DashboardShell>{children}</DashboardShell>
+      <DashboardShell>
+        <RoutePermissionGuard>{children}</RoutePermissionGuard>
+      </DashboardShell>
     </AuthGuard>
   );
 }

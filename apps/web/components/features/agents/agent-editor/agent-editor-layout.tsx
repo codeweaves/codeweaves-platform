@@ -41,6 +41,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { usePageHeader } from "@/components/layout/page-header";
 import { useApiClient } from "@/lib/api-client";
 import { useUpdateAgent, type Agent } from "@/hooks/use-agents";
+import { usePermissions } from "@/hooks/use-permissions";
 import {
   useUpdateAgentTheme,
   useResetAgentTheme,
@@ -51,8 +52,13 @@ import {
   type AgentEditorConfigResponse,
 } from "@/hooks/use-agent-editor-config";
 import { EmbedCodeDialog } from "../embed-code-dialog";
-import { AgentEditorSidebar, type CategoryId } from "./agent-editor-sidebar";
+import {
+  AgentEditorSidebar,
+  useEditorSections,
+  type CategoryId,
+} from "./agent-editor-sidebar";
 import { AgentEditorForm } from "./agent-editor-form";
+import { hasConsentLinkError } from "./sections/consent-settings";
 import { AgentPreview, type PreviewMessage } from "./agent-preview";
 import {
   AgentEditorProvider,
@@ -85,9 +91,14 @@ function AgentEditorContent() {
   const { setOpen, open } = useSidebar();
   const { setTitle, setActions } = usePageHeader();
   const router = useRouter();
+  const { can } = usePermissions();
+  const canUpdateAgent = can("Agent:Update");
+  const editorSections = useEditorSections();
+  const canEditConsent = editorSections.some((s) => s.id === "consent");
 
-  const [selectedCategory, setSelectedCategory] =
-    useState<CategoryId>("general");
+  const [selectedCategory, setSelectedCategory] = useState<CategoryId>(
+    () => editorSections[0]?.id ?? "general",
+  );
   const [status, setStatus] = useState(agent.status);
   const [statusPending, setStatusPending] = useState(false);
   const [pendingDirection, setPendingDirection] = useState<
@@ -177,6 +188,7 @@ function AgentEditorContent() {
               <Switch
                 checked={status === "ACTIVE"}
                 onCheckedChange={(checked) => toggleRef.current?.(checked)}
+                disabled={!canUpdateAgent}
                 aria-label="Toggle agent status"
               />
               <Badge variant={status === "ACTIVE" ? "default" : "secondary"}>
@@ -205,6 +217,7 @@ function AgentEditorContent() {
     status,
     statusPending,
     pendingDirection,
+    canUpdateAgent,
     agent.publicId,
     agent.id,
     agent.allowedDomains,
@@ -250,6 +263,13 @@ function AgentEditorContent() {
       const aiResult = agentAiConfigUpdateSchema.safeParse(formData.aiConfig);
       if (!aiResult.success) {
         setSelectedCategory("integration");
+        setSaving(false);
+        return;
+      }
+
+      // The Privacy Notice section already shows the error under the link.
+      if (canEditConsent && hasConsentLinkError(themeData.consent)) {
+        setSelectedCategory("consent");
         setSaving(false);
         return;
       }
@@ -555,6 +575,7 @@ function AgentEditorContent() {
     savedFormData,
     hasThemeChanges,
     themeData,
+    canEditConsent,
     api,
     updateAgent,
     updateTheme,

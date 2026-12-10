@@ -51,3 +51,20 @@ The request field (`pageUrlInputSchema`) turns a bad value into "no page" instea
 ## Collected Data display masking
 
 **Rule.** The Collected Data table never shows a full sensitive identifier. `getCollectedDataView` decrypts each value and passes it through `maskFieldValueForDisplay` (`modules/pii/mask-pii.ts`), which uses the same recognizers as the transcript and the logs, with the field label as the context words. Bank account, PAN and IFSC show as `****` plus the last 4 characters. A date of birth shows as `**/**/YYYY` (year only). Hard-drop categories keep their drop mask. Name, email and phone stay readable, as in ADR-0005. The CSV export is not masked: it is the audited path (`COLLECTED_DATA_EXPORTED` audit log) for a customer to get its full lead data.
+
+## Reading the system prompt and knowledge base
+
+**Rule.** The system prompt and the knowledge base are a customer's business logic. A dashboard user reads them only with the permission that lets them edit them. `Agent:Read` alone, which every role holds, does not return them.
+
+For an org-scoped user, `stripSensitiveFields` in `agents.service.ts` removes from every agent response (list, single agent, editor config, and the body returned by an update):
+
+- `systemPrompt` and `aiConfig.systemPromptTemplate` without `Agent:UpdatePrompt`. The second field replaces the prompt at chat time, so it gets the same gate for reading and, in `assertSectionAccess`, for writing.
+- `allowedDomains` without `Agent:UpdateIntegration`.
+
+The editor config route loads the knowledge base only when the caller holds `AgentKnowledge:Read`, the same permission the dedicated knowledge route asks for. The dashboard hides the matching screens, but that is UX: the API is the boundary.
+
+**Not gated yet.** Other write-gated agent fields (handover email recipients, voice and classification settings) are still returned to every role that holds `Agent:Read`.
+
+## Token counting of user documents
+
+**Rule.** Text a user supplies is never passed whole to the tokenizer. `js-tiktoken` takes quadratic time on one long run with no whitespace, or of only whitespace: 30,000 such characters block the Node event loop for over two minutes, which fails the health check and restarts the API. `TokenCounterService.countDocumentTokens` cuts any run longer than 64 characters into pieces before encoding and gives the event loop a turn every 15 ms. The count is an upper estimate on such runs and matches the plain count within 1% on ordinary text. Knowledge base saves and file extraction use it; the chat path does not call the tokenizer.

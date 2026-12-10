@@ -688,6 +688,17 @@ export class AgentsService {
         );
       }
     }
+
+    // aiConfig.systemPromptTemplate replaces the system prompt at chat time, so
+    // it needs the prompt permission on top of the integration one. A null
+    // aiConfig clears the stored template, which changes the prompt as well.
+    const changesPromptOverride =
+      dto.aiConfig === null || dto.aiConfig?.systemPromptTemplate !== undefined;
+    if (changesPromptOverride && !granted.has("Agent:UpdatePrompt")) {
+      throw new ForbiddenException(
+        "You do not have permission to change the system prompt",
+      );
+    }
   }
 
   /**
@@ -695,21 +706,36 @@ export class AgentsService {
    * only with Agent:UpdateIntegration, the same permission that writes them.
    * Showing the list to someone who cannot change it, or hiding it from someone
    * who can, would let a save replace domains they never saw.
+   *
+   * The system prompt follows the same rule with Agent:UpdatePrompt: Agent:Read
+   * is held by every org role, including the inbox and read-only ones.
    */
-  private stripSensitiveFields(
-    agent: Agent,
+  private stripSensitiveFields<T extends Agent>(
+    agent: T,
     user: CurrentUserData,
-  ): Omit<Agent, "allowedDomains"> | Agent {
-    if (
-      isOrgScoped(user) &&
-      !this.catalog
-        .resolvePermissions(user.roleKeys ?? [])
-        .has("Agent:UpdateIntegration")
-    ) {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { allowedDomains, ...safe } = agent;
-      return safe;
-    }
-    return agent;
+  ): Partial<Pick<T, "allowedDomains" | "systemPrompt">> &
+    Omit<T, "allowedDomains" | "systemPrompt"> {
+    if (!isOrgScoped(user)) return agent;
+    const granted = this.catalog.resolvePermissions(user.roleKeys ?? []);
+    const { allowedDomains, systemPrompt, ...rest } = agent;
+    const canReadPrompt = granted.has("Agent:UpdatePrompt");
+    return {
+      ...rest,
+      aiConfig: canReadPrompt
+        ? agent.aiConfig
+        : withoutPromptOverride(agent.aiConfig),
+      ...(granted.has("Agent:UpdateIntegration") && { allowedDomains }),
+      ...(canReadPrompt && { systemPrompt }),
+    } as Partial<Pick<T, "allowedDomains" | "systemPrompt">> &
+      Omit<T, "allowedDomains" | "systemPrompt">;
   }
+}
+
+function withoutPromptOverride(aiConfig: Agent["aiConfig"]): Agent["aiConfig"] {
+  if (!aiConfig || typeof aiConfig !== "object" || Array.isArray(aiConfig)) {
+    return aiConfig;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { systemPromptTemplate, ...rest } = aiConfig;
+  return rest;
 }
