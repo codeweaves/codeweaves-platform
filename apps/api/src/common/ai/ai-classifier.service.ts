@@ -328,7 +328,8 @@ export class AiClassifierService {
         .join("\n"),
       "",
       "Transcript:",
-      truncate(transcript, 8000),
+      // The caller caps the length: a lead detail is often in the first message.
+      transcript,
     ].join("\n");
 
     const parsed = await this.chatJson<Record<string, unknown>>(
