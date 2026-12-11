@@ -12,6 +12,7 @@ import { InvitationStatus, Prisma, Role } from "@prisma/client";
 
 describe("InvitationsService", () => {
   let service: InvitationsService;
+  let auditLogger: jest.Mocked<InvitationLoggerService>;
 
   const mockPrisma = {
     user: {
@@ -71,6 +72,14 @@ describe("InvitationsService", () => {
     clerkInvitationId: null as string | null,
   };
 
+  // What a response may show of that row. toEqual treats an undefined key as
+  // absent, so a response that still carries either token fails the match.
+  const invitationView = {
+    ...mockInvitation,
+    token: undefined,
+    reissueToken: undefined,
+  };
+
   beforeEach(async () => {
     // jest.config sets resetMocks: true, so implementations are (re)established
     // here rather than at declaration.
@@ -121,6 +130,7 @@ describe("InvitationsService", () => {
     }).compile();
 
     service = module.get<InvitationsService>(InvitationsService);
+    auditLogger = module.get(InvitationLoggerService);
 
     // Reset mocks but preserve config service (plain function, not jest.fn)
     jest.clearAllMocks();
@@ -161,7 +171,7 @@ describe("InvitationsService", () => {
 
       const result = await service.create(createDto, "user-uuid-1");
 
-      expect(result).toEqual(mockInvitation);
+      expect(result).toEqual(invitationView);
       expect(mockPrisma.userInvitation.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           email: "new@example.com",
@@ -297,7 +307,7 @@ describe("InvitationsService", () => {
 
       const result = await service.create(createDto, "user-uuid-1");
 
-      expect(result).toEqual(mockInvitation);
+      expect(result).toEqual(invitationView);
       expect(mockEmailService.send).not.toHaveBeenCalled();
     });
 
@@ -310,7 +320,7 @@ describe("InvitationsService", () => {
 
       expect(mockClerkManagement.createInvitation).toHaveBeenCalledWith({
         email: "new@example.com",
-        redirectUrl: "http://localhost:3000/sign-up",
+        redirectUrl: "http://localhost:3000/sign-up?invitation=token-uuid-1",
         expiresInDays: 7,
         organizationId: "org-uuid-1",
       });
@@ -334,7 +344,7 @@ describe("InvitationsService", () => {
       // Should not throw — invitation is still created
       const result = await service.create(createDto, "user-uuid-1");
 
-      expect(result).toEqual(mockInvitation);
+      expect(result).toEqual(invitationView);
       // Email still sent, with the fallback signup URL + label.
       expect(mockEmailTemplates.render).toHaveBeenCalledWith(
         "TEAM_INVITATION",
@@ -358,7 +368,7 @@ describe("InvitationsService", () => {
       const result = await service.findAll();
 
       expect(result).toEqual({
-        data: invitations,
+        data: [invitationView],
         meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
       });
       expect(mockPrisma.userInvitation.findMany).toHaveBeenCalledWith({
@@ -501,7 +511,7 @@ describe("InvitationsService", () => {
 
       const result = await service.findById("inv-uuid-1");
 
-      expect(result).toEqual(mockInvitation);
+      expect(result).toEqual(invitationView);
     });
 
     it("should throw NotFoundException if not found", async () => {
@@ -516,15 +526,15 @@ describe("InvitationsService", () => {
   describe("resend", () => {
     it("should resend a pending invitation with updated expiration", async () => {
       mockPrisma.userInvitation.findUnique.mockResolvedValue(mockInvitation);
-      const updatedInvitation = { ...mockInvitation };
+      const updatedInvitation = { ...mockInvitation, token: "token-uuid-2" };
       mockPrisma.userInvitation.update.mockResolvedValueOnce(updatedInvitation);
 
       const result = await service.resend("inv-uuid-1");
 
-      expect(result).toEqual(updatedInvitation);
+      expect(result).toEqual(invitationView);
       expect(mockPrisma.userInvitation.update).toHaveBeenCalledWith({
         where: { id: "inv-uuid-1" },
-        data: { expiresAt: expect.any(Date) },
+        data: { token: expect.any(String), expiresAt: expect.any(Date) },
       });
       expect(mockEmailService.send).toHaveBeenCalled();
     });
@@ -791,6 +801,129 @@ describe("InvitationsService", () => {
     });
   });
 
+  describe("bearer tokens in responses", () => {
+    it("never returns token or reissueToken from list, read, resend or cancel", async () => {
+      mockPrisma.userInvitation.findMany.mockResolvedValue([mockInvitation]);
+      mockPrisma.userInvitation.count.mockResolvedValue(1);
+      mockPrisma.userInvitation.findUnique.mockResolvedValue(mockInvitation);
+      mockPrisma.userInvitation.delete.mockResolvedValue(mockInvitation);
+
+      const responses = [
+        ...(await service.findAll()).data,
+        await service.findById("inv-uuid-1"),
+        await service.resend("inv-uuid-1"),
+        await service.cancel("inv-uuid-1"),
+      ];
+
+      for (const response of responses) {
+        expect(response).not.toHaveProperty("token");
+        expect(response).not.toHaveProperty("reissueToken");
+        expect(response).toHaveProperty("email", mockInvitation.email);
+      }
+    });
+
+    it("keeps token and reissueToken out of the audit rows for resend and cancel", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValue(mockInvitation);
+      mockPrisma.userInvitation.delete.mockResolvedValue(mockInvitation);
+
+      await service.resend("inv-uuid-1");
+      await service.cancel("inv-uuid-1");
+
+      const audited = [
+        auditLogger.logInvitationResent,
+        auditLogger.logInvitationCancelled,
+      ].map((log) => log.mock.calls[0]?.[1].response);
+      for (const row of audited) {
+        expect(row).not.toHaveProperty("token");
+        expect(row).not.toHaveProperty("reissueToken");
+        expect(row).toHaveProperty("email", mockInvitation.email);
+      }
+    });
+
+    it("puts the rotated token, not the old one, in the Clerk redirect on resend", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValue(mockInvitation);
+
+      await service.resend("inv-uuid-1");
+
+      const [{ data }] = mockPrisma.userInvitation.update.mock.calls[0];
+      expect(data.token).not.toBe(mockInvitation.token);
+      expect(mockClerkManagement.createInvitation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          redirectUrl: `http://localhost:3000/sign-up?invitation=${data.token}`,
+        }),
+      );
+    });
+  });
+
+  describe("check", () => {
+    const stored = (overrides: {
+      status?: InvitationStatus;
+      expiresAt?: Date;
+    }) => ({
+      status: overrides.status ?? mockInvitation.status,
+      expiresAt: overrides.expiresAt ?? mockInvitation.expiresAt,
+    });
+
+    it("reports a pending, unexpired link as valid", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValue(stored({}));
+
+      await expect(service.check("token-uuid-1")).resolves.toEqual({
+        valid: true,
+      });
+      expect(mockPrisma.userInvitation.findUnique).toHaveBeenCalledWith({
+        where: { token: "token-uuid-1" },
+        select: { status: true, expiresAt: true },
+      });
+    });
+
+    it("reports an unknown token as not_found", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValue(null);
+
+      await expect(service.check("nope")).resolves.toEqual({
+        valid: false,
+        reason: "not_found",
+      });
+    });
+
+    it("reports an accepted link as accepted", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValue(
+        stored({ status: InvitationStatus.ACCEPTED }),
+      );
+
+      await expect(service.check("token-uuid-1")).resolves.toEqual({
+        valid: false,
+        reason: "accepted",
+      });
+    });
+
+    it("reports a revoked link as cancelled", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValue(
+        stored({ status: InvitationStatus.REVOKED }),
+      );
+
+      await expect(service.check("token-uuid-1")).resolves.toEqual({
+        valid: false,
+        reason: "cancelled",
+      });
+    });
+
+    it("reports an EXPIRED or past-expiry link as expired", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValueOnce(
+        stored({ status: InvitationStatus.EXPIRED }),
+      );
+      mockPrisma.userInvitation.findUnique.mockResolvedValueOnce(
+        stored({ expiresAt: new Date(Date.now() - 1000) }),
+      );
+
+      for (let i = 0; i < 2; i++) {
+        await expect(service.check("token-uuid-1")).resolves.toEqual({
+          valid: false,
+          reason: "expired",
+        });
+      }
+    });
+  });
+
   describe("cancel", () => {
     it("should delete the invitation", async () => {
       mockPrisma.userInvitation.findUnique.mockResolvedValue(mockInvitation);
@@ -798,7 +931,7 @@ describe("InvitationsService", () => {
 
       const result = await service.cancel("inv-uuid-1");
 
-      expect(result).toEqual(mockInvitation);
+      expect(result).toEqual(invitationView);
       expect(mockPrisma.userInvitation.delete).toHaveBeenCalledWith({
         where: { id: "inv-uuid-1" },
       });

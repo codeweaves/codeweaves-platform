@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useAgentEditor } from "../agent-editor-context";
 import { FormSection } from "../form-section";
 import { FieldLabel } from "../field-label";
+import { GREETING_MAX } from "../field-limits";
 
 /**
  * After removing item `removedIndex` from a list, shift its inline field-error
@@ -48,6 +49,7 @@ export function BehaviorSettings() {
   } = useAgentEditor();
 
   const starters = themeData.starters;
+  const greetingError = fieldErrors.welcomeMessage;
 
   const addStarter = () => {
     if (starters.length >= 4) return;
@@ -111,10 +113,36 @@ export function BehaviorSettings() {
             <Textarea
               id="greetingMessage"
               value={formData.welcomeMessage}
-              onChange={(e) => updateFormData("welcomeMessage", e.target.value)}
+              onChange={(e) => {
+                clearFieldError("welcomeMessage");
+                updateFormData("welcomeMessage", e.target.value);
+              }}
               placeholder="Hello! How can I help you today?"
               rows={3}
+              aria-invalid={greetingError ? true : undefined}
+              aria-describedby={
+                greetingError ? "greetingMessage-error" : undefined
+              }
+              className={cn(
+                greetingError &&
+                  "border-destructive focus-visible:ring-destructive/30",
+              )}
             />
+            <div className="flex items-center justify-between gap-2">
+              {greetingError ? (
+                <p
+                  id="greetingMessage-error"
+                  className="text-xs text-destructive"
+                >
+                  {greetingError}
+                </p>
+              ) : (
+                <span />
+              )}
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {formData.welcomeMessage.length}/{GREETING_MAX}
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center justify-between rounded-lg border p-4">

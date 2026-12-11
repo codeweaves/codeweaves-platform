@@ -1,6 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApiClient } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -29,7 +30,8 @@ export interface AnalyticsParams {
 // Matches API: analytics.service.ts → getSummary()
 export interface KpiValue {
   value: number;
-  trend?: number;
+  /** `null` when the previous period has no data to compare with. */
+  trend?: number | null;
 }
 
 export interface AnalyticsSummaryResponse {
@@ -366,20 +368,20 @@ export interface HandoverAnalyticsResponse {
   period: { start: string; end: string };
   /** Handover cycles requested in the period (one per request). */
   totalHandovers: number;
-  totalHandoversTrend: number;
+  totalHandoversTrend: number | null;
   /** Conversations in the period — the denominator for handoverRate. */
   totalConversations: number;
   /** % of conversations that raised a handover. */
   handoverRate: number;
-  handoverRateTrend: number;
+  handoverRateTrend: number | null;
   /** Cycles a human actually took over. */
   takenOver: number;
-  takenOverTrend: number;
+  takenOverTrend: number | null;
   /** % of requested handovers a human took over. */
   takenOverRate: number;
   /** Cycles a teammate explicitly resolved. */
   resolvedByHuman: number;
-  resolvedByHumanTrend: number;
+  resolvedByHumanTrend: number | null;
   /** Cycles auto-resolved by the idle sweep (total). */
   autoResolved: number;
   /** Requested but never taken over, then swept (true abandonment). */
@@ -420,7 +422,7 @@ export function useHandoverAnalytics(
 export interface LeadsCapturedResponse {
   period: { start: string; end: string };
   totalLeads: number;
-  totalLeadsTrend: number;
+  totalLeadsTrend: number | null;
 }
 
 export function useLeadsCaptured(
@@ -451,7 +453,7 @@ export interface VoiceSummaryResponse {
   avgSttLatencyMs: number;
   avgTtsLatencyMs: number;
   voiceErrorCount: number;
-  trend: { voiceMessagesTrend: number };
+  trend: { voiceMessagesTrend: number | null };
 }
 
 export interface LanguageDistributionEntry {
@@ -570,4 +572,75 @@ export function useAgentAnalytics(
     refetchInterval: options?.refetchInterval ?? false,
     refetchIntervalInBackground: false,
   });
+}
+
+// ==========================================
+// Export
+// ==========================================
+
+/** The API's per-page cap for /analytics/agents. */
+const AGENT_EXPORT_PAGE_SIZE = 100;
+/** Bounds the export at 5,000 agents so a bad `totalPages` cannot loop on. */
+const AGENT_EXPORT_MAX_PAGES = 50;
+
+export interface AnalyticsExportSections {
+  agents: AgentAnalyticsRow[];
+  voiceSummary: VoiceSummaryResponse;
+  voiceLatency: VoiceLatencyResponse;
+  voiceLanguages: LanguageDistributionResponse;
+  handover: HandoverAnalyticsResponse;
+}
+
+/**
+ * Loads everything the export needs at click time and resolves once it has
+ * all of it, so the file never goes out with sections still loading. Sections
+ * a tab already fetched come from the cache under the same query keys.
+ */
+export function useFetchAnalyticsExport() {
+  const api = useApiClient();
+  const queryClient = useQueryClient();
+
+  return useCallback(
+    async (params: AnalyticsParams): Promise<AnalyticsExportSections> => {
+      const cached = <T>(name: string, path: string) =>
+        queryClient.fetchQuery<T>({
+          queryKey: ["analytics", name, params],
+          queryFn: () =>
+            api.get(`/analytics/${path}?${buildQueryString(params)}`),
+          staleTime: ANALYTICS_STALE_TIME,
+        });
+
+      // Same rows and order as the Conversations tab's agent table.
+      const fetchAllAgents = async () => {
+        const rows: AgentAnalyticsRow[] = [];
+        for (let page = 1; page <= AGENT_EXPORT_MAX_PAGES; page++) {
+          const result: PaginatedAgentAnalytics = await api.get(
+            `/analytics/agents?${buildQueryString(params, {
+              page,
+              limit: AGENT_EXPORT_PAGE_SIZE,
+              sortBy: "conversations",
+              sortOrder: "desc",
+            })}`,
+          );
+          rows.push(...result.data);
+          if (page >= result.meta.totalPages) break;
+        }
+        return rows;
+      };
+
+      const [agents, voiceSummary, voiceLatency, voiceLanguages, handover] =
+        await Promise.all([
+          fetchAllAgents(),
+          cached<VoiceSummaryResponse>("voice-summary", "voice/summary"),
+          cached<VoiceLatencyResponse>("voice-latency", "voice/latency"),
+          cached<LanguageDistributionResponse>(
+            "voice-languages",
+            "voice/languages",
+          ),
+          cached<HandoverAnalyticsResponse>("handover", "handover"),
+        ]);
+      return { agents, voiceSummary, voiceLatency, voiceLanguages, handover };
+    },
+    [api, queryClient],
+  );
 }

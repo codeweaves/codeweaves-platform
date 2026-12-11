@@ -10,7 +10,12 @@ import { PrismaService } from "./prisma.service";
 import { EmailService } from "./email.service";
 import { EmailTemplateService } from "./email-template.service";
 import { ClerkManagementService } from "./clerk-management.service";
-import { InvitationStatus, Prisma, Role } from "@prisma/client";
+import {
+  InvitationStatus,
+  Prisma,
+  Role,
+  type UserInvitation,
+} from "@prisma/client";
 import {
   CreateInvitationDto,
   InvitationListQuery,
@@ -21,6 +26,19 @@ import { PermissionCatalogService } from "../common/rbac/permission-catalog.serv
 
 const INVITATION_EXPIRY_DAYS = 7;
 const MAX_REISSUE_COUNT = 5;
+
+export type InvitationCheckReason =
+  "cancelled" | "expired" | "accepted" | "not_found";
+
+export type InvitationCheck =
+  { valid: true } | { valid: false; reason: InvitationCheckReason };
+
+/** Both tokens are bearer secrets, so no response or audit row ever carries them. */
+function toInvitationView(invitation: UserInvitation) {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { token, reissueToken, ...view } = invitation;
+  return view;
+}
 
 @Injectable()
 export class InvitationsService {
@@ -111,13 +129,13 @@ export class InvitationsService {
       // A platform-staff invite has no organization and is logged without one.
       await this.invitationLogger.logInvitationCreated(
         invitation.id,
-        { response: invitation, request: dto },
+        { response: toInvitationView(invitation), request: dto },
         invitation.organizationId,
       );
       this.log.info("create", "invitation created", {
         invitationId: invitation.id,
       });
-      return invitation;
+      return toInvitationView(invitation);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -171,7 +189,7 @@ export class InvitationsService {
     ]);
 
     return {
-      data,
+      data: data.map(toInvitationView),
       meta: {
         page,
         limit,
@@ -190,7 +208,7 @@ export class InvitationsService {
       throw new NotFoundException("Invitation not found");
     }
 
-    return invitation;
+    return toInvitationView(invitation);
   }
 
   async resend(id: string) {
@@ -207,9 +225,12 @@ export class InvitationsService {
     }
 
     try {
+      // A new token makes the link in the earlier email read as no longer
+      // valid when the sign-up page checks it, matching its revoked Clerk ticket.
       const updated = await this.prisma.userInvitation.update({
         where: { id },
         data: {
+          token: randomUUID(),
           expiresAt: new Date(
             Date.now() + INVITATION_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
           ),
@@ -223,13 +244,13 @@ export class InvitationsService {
 
       await this.invitationLogger.logInvitationResent(
         updated.id,
-        { response: updated },
+        { response: toInvitationView(updated) },
         updated.organizationId,
       );
       this.log.info("resend", "invitation resent", {
         invitationId: updated.id,
       });
-      return updated;
+      return toInvitationView(updated);
     } catch (error) {
       this.log.error("resend", "invitation resend failed", error, {
         invitationId: id,
@@ -284,7 +305,7 @@ export class InvitationsService {
 
     await this.invitationLogger.logInvitationReissued(
       invitation.id,
-      { response: updated },
+      { response: toInvitationView(updated) },
       invitation.organizationId,
     );
     this.log.info("reissue", "invitation reissued", {
@@ -328,6 +349,33 @@ export class InvitationsService {
     };
   }
 
+  /**
+   * Lets the sign-up page refuse a dead link before the person types a
+   * password. It answers only the link's state, never who it was for.
+   * Cancelling deletes the row, so a cancelled link answers `not_found`.
+   */
+  async check(token: string): Promise<InvitationCheck> {
+    const invitation = await this.prisma.userInvitation.findUnique({
+      where: { token },
+      select: { status: true, expiresAt: true },
+    });
+
+    if (!invitation) return { valid: false, reason: "not_found" };
+    if (invitation.status === InvitationStatus.ACCEPTED) {
+      return { valid: false, reason: "accepted" };
+    }
+    if (invitation.status === InvitationStatus.REVOKED) {
+      return { valid: false, reason: "cancelled" };
+    }
+    if (
+      invitation.status === InvitationStatus.EXPIRED ||
+      invitation.expiresAt <= new Date()
+    ) {
+      return { valid: false, reason: "expired" };
+    }
+    return { valid: true };
+  }
+
   async cancel(id: string) {
     const invitation = await this.prisma.userInvitation.findUnique({
       where: { id },
@@ -368,11 +416,11 @@ export class InvitationsService {
       });
       await this.invitationLogger.logInvitationCancelled(
         id,
-        { response: deleted },
+        { response: toInvitationView(deleted) },
         invitation.organizationId,
       );
       this.log.info("cancel", "invitation cancelled", { invitationId: id });
-      return deleted;
+      return toInvitationView(deleted);
     } catch (error) {
       this.log.error("cancel", "invitation cancel failed", error, {
         invitationId: id,
@@ -397,6 +445,7 @@ export class InvitationsService {
   private async createClerkInvitationTicket(invitation: {
     id: string;
     email: string;
+    token: string;
     clerkInvitationId: string | null;
     organizationId: string | null;
   }): Promise<string | null> {
@@ -424,7 +473,9 @@ export class InvitationsService {
 
       const created = await this.clerkManagement.createInvitation({
         email: invitation.email,
-        redirectUrl: `${dashboardUrl}/sign-up`,
+        // Clerk appends `__clerk_ticket` to this URL. Our token rides along so
+        // the page can call GET /invitations/check/:token before the password.
+        redirectUrl: `${dashboardUrl}/sign-up?invitation=${encodeURIComponent(invitation.token)}`,
         expiresInDays: INVITATION_EXPIRY_DAYS,
         organizationId: invitation.organizationId,
       });

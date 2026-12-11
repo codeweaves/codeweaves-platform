@@ -1,22 +1,23 @@
-'use client';
+"use client";
 
-import { useRef, useState, useEffect, type ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
-import { TrendingUp, TrendingDown, Minus, Info } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+import { useRef, useState, useEffect, type ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
+import { TrendingUp, TrendingDown, Minus, Info } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
-} from '@/components/ui/tooltip';
-import { cn } from '@/lib/utils';
+} from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 export interface KpiCardProps {
   title: string;
   value: string;
-  trend?: number;
+  /** Percent change vs the previous period. `null`: that period had no data. */
+  trend?: number | null;
   trendInverted?: boolean;
   icon: LucideIcon;
   isLoading?: boolean;
@@ -111,21 +112,35 @@ export function KpiCard({
         <Icon className="h-4 w-4 text-muted-foreground" />
       </CardHeader>
       <CardContent>
-        <p aria-live="polite" className={cn('text-2xl font-bold transition-colors duration-700', isChanged && 'text-green-600')}>{value}</p>
+        <p
+          aria-live="polite"
+          className={cn(
+            "text-2xl font-bold transition-colors duration-700",
+            isChanged && "text-green-600",
+          )}
+        >
+          {value}
+        </p>
+        {trend === null && (
+          <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+            <Minus className="h-3 w-3" />
+            <span>0 in prev period</span>
+          </div>
+        )}
         {trend != null && (
           <div
             className={cn(
-              'mt-1 flex items-center gap-1 text-xs',
-              isGood && 'text-green-600',
-              isBad && 'text-red-600',
-              isNeutral && 'text-muted-foreground',
+              "mt-1 flex items-center gap-1 text-xs",
+              isGood && "text-green-600",
+              isBad && "text-red-600",
+              isNeutral && "text-muted-foreground",
             )}
           >
             {isPositive && <TrendingUp className="h-3 w-3" />}
             {isNegative && <TrendingDown className="h-3 w-3" />}
             {isNeutral && <Minus className="h-3 w-3" />}
             <span>
-              {isPositive && '+'}
+              {isPositive && "+"}
               {trend.toFixed(1)}% vs prev period
             </span>
           </div>

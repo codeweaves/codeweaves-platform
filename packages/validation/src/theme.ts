@@ -94,9 +94,18 @@ export const bodyConfigSchema = z.object({
 });
 export type BodyConfig = z.infer<typeof bodyConfigSchema>;
 
+// The widget clamps the launcher bubble to 4 lines of 14px text in a 320px
+// card (about 140 characters), so a longer text would be cut off on screen.
+export const BUBBLE_TEXT_MAX_LENGTH = 120;
+
 export const bubbleConfigSchema = z.object({
   enabled: z.boolean(),
-  text: z.string(),
+  text: z
+    .string()
+    .max(
+      BUBBLE_TEXT_MAX_LENGTH,
+      `Bubble text must be ${BUBBLE_TEXT_MAX_LENGTH} characters or fewer`,
+    ),
   backgroundColor: colorString,
   textColor: colorString,
   delayMs: z.number().int().min(0).max(30000),

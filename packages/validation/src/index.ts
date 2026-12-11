@@ -179,11 +179,23 @@ export const organizationListQuerySchema = paginationSchema.extend({
 
 export type OrganizationListQuery = z.infer<typeof organizationListQuerySchema>;
 
+export const ORGANIZATION_NAME_MIN_LENGTH = 3;
+export const ORGANIZATION_NAME_MAX_LENGTH = 100;
+
+const organizationNameSchema = z
+  .string()
+  .trim()
+  .min(
+    ORGANIZATION_NAME_MIN_LENGTH,
+    `Name must be at least ${ORGANIZATION_NAME_MIN_LENGTH} characters`,
+  )
+  .max(
+    ORGANIZATION_NAME_MAX_LENGTH,
+    `Name must be ${ORGANIZATION_NAME_MAX_LENGTH} characters or fewer`,
+  );
+
 export const createOrganizationSchema = z.object({
-  name: z
-    .string()
-    .min(3, "Name must be at least 3 characters")
-    .max(100, "Name must be at most 100 characters"),
+  name: organizationNameSchema,
   slug: slugSchema.optional(),
 });
 
@@ -191,11 +203,7 @@ export type CreateOrganizationDto = z.infer<typeof createOrganizationSchema>;
 
 export const updateOrganizationSchema = z
   .object({
-    name: z
-      .string()
-      .min(3, "Name must be at least 3 characters")
-      .max(100, "Name must be at most 100 characters")
-      .optional(),
+    name: organizationNameSchema.optional(),
     slug: slugSchema.optional(),
   })
   .refine((data) => data.name !== undefined || data.slug !== undefined, {
@@ -373,6 +381,9 @@ export const handoverEmailRecipientsSchema = z
   .max(20, "At most 20 recipients")
   .transform((emails) => [...new Set(emails)]);
 
+export const WELCOME_MESSAGE_MAX_LENGTH = 500;
+export const HUMAN_CONNECTED_LABEL_MAX_LENGTH = 160;
+
 export const updateAgentSchema = z
   .object({
     name: z
@@ -384,7 +395,15 @@ export const updateAgentSchema = z
     allowedDomains: allowedDomainsSchema.optional(),
     voiceEnabled: z.boolean().optional(),
     voiceConfig: voiceConfigSchema.nullable().optional(),
-    welcomeMessage: z.string().max(500).nullable().optional(),
+    // Empty is a valid choice: the widget then opens with no greeting.
+    welcomeMessage: z
+      .string()
+      .max(
+        WELCOME_MESSAGE_MAX_LENGTH,
+        `Greeting message must be ${WELCOME_MESSAGE_MAX_LENGTH} characters or fewer`,
+      )
+      .nullable()
+      .optional(),
     // 50K chars (~12K tokens) accommodates most persona + inline KB cases.
     // For larger knowledge bases, use AgentKnowledge (supports up to 500KB /
     // ~125K tokens) and let the chat pipeline append it at assembly time.
@@ -397,7 +416,18 @@ export const updateAgentSchema = z
     // --- Human handover (live agent takeover) ---
     humanTakeoverEnabled: z.boolean().optional(),
     showTalkToHumanButton: z.boolean().optional(),
-    humanConnectedLabel: z.string().max(160).nullable().optional(),
+    // null means "use the default line"; an empty string would show the
+    // visitor a blank divider.
+    humanConnectedLabel: z
+      .string()
+      .trim()
+      .min(1, "Connected message cannot be empty")
+      .max(
+        HUMAN_CONNECTED_LABEL_MAX_LENGTH,
+        `Connected message must be ${HUMAN_CONNECTED_LABEL_MAX_LENGTH} characters or fewer`,
+      )
+      .nullable()
+      .optional(),
     handoverEmailEnabled: z.boolean().optional(),
     handoverEmailRecipients: handoverEmailRecipientsSchema.optional(),
     // --- Data capture ---
