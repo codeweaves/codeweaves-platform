@@ -135,7 +135,7 @@ export function maskSessionId(id: string | null | undefined): string {
  * route names such as /handover/inbox stay readable.
  */
 const SESSION_IN_PATH =
-  /(\/(?:public\/chat|conversations|handover|dev\/ai\/sessions|invitations\/check|invitations\/validate)\/)([A-Za-z0-9_-]{16,})/g;
+  /(\/(?:public\/chat|conversations|handover|dev\/ai\/sessions|invitations\/check|invitations\/validate|invitations\/open)\/)([A-Za-z0-9_-]{16,})/g;
 const SESSION_IN_QUERY =
   /([?&](?:sessionId|session|publicSessionId)=)([^&#]+)/gi;
 

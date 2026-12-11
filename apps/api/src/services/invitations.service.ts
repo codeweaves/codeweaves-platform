@@ -23,6 +23,7 @@ import {
 import { InvitationLoggerService } from "../common/logger/invitation.logger";
 import { AppLogger } from "../common/logger/app-logger";
 import { PermissionCatalogService } from "../common/rbac/permission-catalog.service";
+import { CryptoService } from "../common/crypto/crypto.service";
 
 const INVITATION_EXPIRY_DAYS = 7;
 const MAX_REISSUE_COUNT = 5;
@@ -33,10 +34,13 @@ export type InvitationCheckReason =
 export type InvitationCheck =
   { valid: true } | { valid: false; reason: InvitationCheckReason };
 
-/** Both tokens are bearer secrets, so no response or audit row ever carries them. */
+/**
+ * Both tokens and the Clerk link are bearer secrets, so no response or audit
+ * row ever carries them.
+ */
 function toInvitationView(invitation: UserInvitation) {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { token, reissueToken, ...view } = invitation;
+  const { token, reissueToken, clerkTicketUrl, ...view } = invitation;
   return view;
 }
 
@@ -52,6 +56,7 @@ export class InvitationsService {
     private clerkManagement: ClerkManagementService,
     private readonly invitationLogger: InvitationLoggerService,
     private readonly catalog: PermissionCatalogService,
+    private readonly crypto: CryptoService,
   ) {}
 
   async create(dto: CreateInvitationDto, invitedById: string) {
@@ -442,6 +447,33 @@ export class InvitationsService {
    * a fresh, valid ticket. Returns null on failure — the caller falls back to
    * the plain signup link.
    */
+  /**
+   * Where the email's short link leads: Clerk's sign-up link while the
+   * invitation is live, otherwise the sign-up page, which says why it is not.
+   */
+  async open(token: string): Promise<string> {
+    const dashboardUrl = this.configService.get<string>(
+      "DASHBOARD_URL",
+      "http://localhost:3000",
+    );
+    const signUpPage = `${dashboardUrl}/sign-up?invitation=${encodeURIComponent(token)}`;
+
+    const state = await this.check(token);
+    if (!state.valid) return signUpPage;
+
+    const invitation = await this.prisma.userInvitation.findUnique({
+      where: { token },
+      select: { clerkTicketUrl: true },
+    });
+    if (!invitation?.clerkTicketUrl) return signUpPage;
+    try {
+      return this.crypto.decrypt(invitation.clerkTicketUrl);
+    } catch (error) {
+      this.log.error("open", "could not decrypt the Clerk link", error);
+      return signUpPage;
+    }
+  }
+
   private async createClerkInvitationTicket(invitation: {
     id: string;
     email: string;
@@ -482,10 +514,16 @@ export class InvitationsService {
 
       await this.prisma.userInvitation.update({
         where: { id: invitation.id },
-        data: { clerkInvitationId: created.id },
+        data: {
+          clerkInvitationId: created.id,
+          clerkTicketUrl: created.url ? this.crypto.encrypt(created.url) : null,
+        },
       });
 
-      return created.url;
+      // The email carries our short link, which `open` forwards to Clerk's.
+      return created.url
+        ? `${dashboardUrl}/invite/${encodeURIComponent(invitation.token)}`
+        : null;
     } catch (error) {
       this.log.error(
         "createClerkInvitationTicket",

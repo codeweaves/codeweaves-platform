@@ -145,6 +145,17 @@ const nextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  // The invitation email's short link (ADR-0026). The API decides where it
+  // leads: Clerk's sign-up link, or the sign-up page when it is no longer live.
+  async redirects() {
+    return [
+      {
+        source: "/invite/:token",
+        destination: `${apiOrigin ?? "http://localhost:3001"}/api/klivo/v1/invitations/open/:token`,
+        permanent: false,
+      },
+    ];
+  },
 };
 
 export default withSentryConfig(nextConfig, {
