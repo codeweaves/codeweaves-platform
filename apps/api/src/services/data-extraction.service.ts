@@ -27,7 +27,8 @@ type ExtractionOutcome = "captured" | "empty" | "retry";
  *
  * Scheduling is Postgres-only — NO Redis/queue:
  *   - `scheduleExtraction()` stamps `ChatSession.extractionDueAt = now + debounce`
- *     after each user-facing turn (each new turn pushes it forward = debounce).
+ *     after each bot reply, and after each visitor message a human teammate
+ *     is handling (each new turn pushes it forward = debounce).
  *   - A built-in timer (this service) calls `runDuePass()` every `pollMs`,
  *     processing every conversation whose due time has passed, then clearing
  *     the marker. The app runs this itself — nothing external to hit.
@@ -53,7 +54,7 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
    */
   private static readonly CLAIM_LEASE_MS = 5 * 60_000;
   private static readonly TRANSCRIPT_CHAR_CAP = 24000;
-  private static readonly DEFAULT_DEBOUNCE_MS = 60_000;
+  private static readonly DEFAULT_DEBOUNCE_MS = 90_000;
   private static readonly DEFAULT_POLL_MS = 30_000;
 
   private readonly debounceMs: number;
@@ -141,7 +142,8 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
   /**
    * Mark a conversation as due for extraction `debounceMs` from now. Called
    * fire-and-forget after each user-facing reply (only when the agent has
-   * fields). Re-stamping on the next turn pushes the window forward — the
+   * fields), and after each visitor message during a handover, where no bot
+   * reply follows. Re-stamping on the next turn pushes the window forward — the
    * debounce. Fully fail-soft: a failure here must never affect the reply.
    */
   async scheduleExtraction(chatSessionId: string): Promise<void> {
@@ -348,8 +350,16 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     );
     const values: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(rawValues)) {
+      // The marker stands for a detail taken out of the business's message: it
+      // is never part of what the visitor gave.
       const plain =
-        typeof value === "string" ? piiCtx.detokenize(value) : value;
+        typeof value === "string"
+          ? piiCtx
+              .detokenize(value)
+              .replace(REMOVED_CONTACT_ANY_CASE, "")
+              .trim()
+          : value;
+      if (plain === "") continue;
       if (typeByKey.get(key) === "NAME") {
         const name = typeof plain === "string" ? personName(plain) : null;
         if (name === null) {
@@ -436,19 +446,23 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     messages: Array<{ role: string; content: string }>,
   ): string {
     // Full conversation, labelled by speaker. Assistant turns are kept as
-    // CONTEXT so the model can interpret short user replies — but the extraction
-    // prompt forbids capturing values from them, and to read intent (only the
-    // user's OWN data, e.g. "my email is…", never the business's "your email
-    // is…?"). A detail may appear in the first message, so keep the whole thing;
-    // only an extreme outlier exceeds the cap (then keep the most recent).
+    // CONTEXT so the model can interpret short user replies ("Pune" after
+    // "Which city?"). A detail may appear in the first message, so keep the
+    // whole thing; only an extreme outlier exceeds the cap (then keep the most
+    // recent).
     const joined = messages
       // SYSTEM rows are event markers ("Visitor asked for a human", "X took
       // over") — never real conversation, so keep them out of the LLM context.
       .filter((m) => m.role !== "SYSTEM")
       // Only the visitor (USER) is the data subject. The bot AND any human
       // teammate who took the chat over (HUMAN_AGENT) are the business's side,
-      // so both collapse to [ASSISTANT] — used as context, never as a source.
-      .map((m) => `[${m.role === "USER" ? "USER" : "ASSISTANT"}]: ${m.content}`)
+      // so both collapse to [ASSISTANT], with their phone numbers and emails
+      // taken out: the model cannot return a contact detail it never saw.
+      .map((m) =>
+        m.role === "USER"
+          ? `[USER]: ${m.content}`
+          : `[ASSISTANT]: ${withoutContactDetails(m.content)}`,
+      )
       .join("\n");
     if (joined.length <= DataExtractionService.TRANSCRIPT_CHAR_CAP) {
       return joined;
@@ -539,6 +553,59 @@ function valueMatcher(value: unknown): Array<(content: string) => boolean> {
     "iu",
   );
   return [(content) => pattern.test(content)];
+}
+
+/** What stands in for a phone number or email taken out of a message. */
+const REMOVED_CONTACT = "[removed]";
+
+const REMOVED_CONTACT_ANY_CASE = /\[removed\]/gi;
+
+const EMAIL_ADDRESS =
+  /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+
+/**
+ * Digits in any script, in groups joined the way people and models write a
+ * phone number: spaces, up to two of hyphen / any dash / slash / bracket, or a
+ * dot directly before the next digit. A line break or a sentence end ("2019.
+ * 500 clients") does not join two numbers.
+ */
+const PHONE_LIKE =
+  /\+?\p{Nd}(?:[ \t\u00A0]*(?:(?:[-\u2010-\u2015\u2212/()][ \t\u00A0]*){1,2}|\.(?=\p{Nd}))?\p{Nd})*/gu;
+
+/** Shortest phone number: a local office line. Shorter runs are amounts, years or codes. */
+const MIN_PHONE_DIGITS = 7;
+
+/**
+ * A date with a four-digit year (12-12-2026, 2026/12/18) or a clock time
+ * (10.30, 18:00). Kept as written, so "12-12-2026 to 15-12-2026" and "10.00 -
+ * 18.00" still read as a question the visitor can answer.
+ */
+const DATE_OR_TIME =
+  /(?<![\p{Nd}.:/-])(?:\p{Nd}{1,2}[-./]\p{Nd}{1,2}[-./]\p{Nd}{4}|\p{Nd}{4}[-./]\p{Nd}{1,2}[-./]\p{Nd}{1,2}|\p{Nd}{1,2}[.:]\p{Nd}{2})(?![.:/-]?\p{Nd})/gu;
+
+/**
+ * A message from the business's side with every email address and every
+ * phone-like number replaced. Used on the bot's and a human teammate's
+ * messages before the extractor reads them, so a contact detail can only come
+ * from the visitor's own message.
+ */
+export function withoutContactDetails(content: string): string {
+  const kept: string[] = [];
+  const shielded = content
+    .replace(EMAIL_ADDRESS, REMOVED_CONTACT)
+    .replace(DATE_OR_TIME, (dateOrTime) => {
+      kept.push(dateOrTime);
+      return `\uE000${kept.length - 1}\uE001`;
+    })
+    .replace(PHONE_LIKE, (run) =>
+      (run.match(/\p{Nd}/gu) ?? []).length >= MIN_PHONE_DIGITS
+        ? REMOVED_CONTACT
+        : run,
+    );
+  return shielded.replace(
+    /\uE000(\d+)\uE001/g,
+    (_m, i) => kept[Number(i)] ?? "",
+  );
 }
 
 /** Map a stored DataFieldType to the JSON primitive the extractor emits. */

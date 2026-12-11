@@ -82,3 +82,13 @@ The editor config route loads the knowledge base only when the caller holds `Age
 ## CSV export and phone numbers
 
 **Rule.** A cell that starts with `=`, `+`, `-`, `@`, tab or CR gets a leading single quote, so a spreadsheet shows it as text. The one exception is a plain phone number: `+` followed only by digits and spaces. It cannot call a function or reference a cell. A number with hyphens or parentheses keeps the quote, because a spreadsheet would compute it.
+
+## Lead capture: the business's own contact details
+
+**Rule.** Before the extractor reads a conversation, every email address and every phone-like number (7 digits or more, in any script) is replaced by `[removed]` in the bot's and a human teammate's messages (`withoutContactDetails` in `apps/api/src/services/data-extraction.service.ts`). The visitor's messages are passed as written. So a phone or email can only come from the visitor's own message.
+
+**Why the business's messages are still read.** They hold the questions. "Pune" after "Which city are you in?" and "yes" after "Do you want a demo?" need the question to be understood.
+
+**Why nothing is dropped after extraction.** An earlier design dropped a captured value found in the bot's replies. The bot reads a visitor's details back ("So 98765 43210?"), so that rule lost real leads written in another form. Removing the details from the input has no such failure: the visitor's own message always still holds the value.
+
+**Limits.** Names and cities in the business's messages are not removed; for those the extraction prompt's rule (take values only from the visitor) is the control. Dates, amounts under 7 digits, prices and pin codes are kept, so a question that contains them still reads correctly. No format or length rule is applied to what the visitor gave.

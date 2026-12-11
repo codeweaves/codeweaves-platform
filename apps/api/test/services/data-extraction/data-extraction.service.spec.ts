@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import {
   DataExtractionService,
   findLeadPageUrl,
+  withoutContactDetails,
   personName,
 } from "../../../src/services/data-extraction.service";
 import { PrismaService } from "../../../src/services/prisma.service";
@@ -104,6 +105,16 @@ describe("DataExtractionService", () => {
       expect(
         (arg.data.extractionDueAt as Date).getTime(),
       ).toBeGreaterThanOrEqual(before);
+    });
+
+    it("waits 90 seconds after the message by default", async () => {
+      mockPrisma.chatSession.update.mockResolvedValue({});
+      const before = Date.now();
+      await service.scheduleExtraction(sessionId);
+
+      const dueAt = mockPrisma.chatSession.update.mock.calls[0][0].data
+        .extractionDueAt as Date;
+      expect(dueAt.getTime()).toBeGreaterThanOrEqual(before + 90_000);
     });
 
     it("swallows DB errors (must never break the reply)", async () => {
@@ -311,6 +322,85 @@ describe("DataExtractionService", () => {
       });
     });
 
+    describe("what the extractor reads from the business's side", () => {
+      const transcriptOf = async (
+        messages: Array<{ role: string; content: string }>,
+      ) => {
+        mockPrisma.chatSession.findUnique.mockResolvedValue(
+          baseSession({ messages }),
+        );
+        mockAi.extractFields.mockResolvedValue({});
+        await service.extractForSession(sessionId);
+        return mockAi.extractFields.mock.calls[0][0] as string;
+      };
+
+      it("keeps the bot's question and takes out its phone number and email", async () => {
+        const transcript = await transcriptOf([
+          { role: "USER", content: "how do I reach you?" },
+          {
+            role: "ASSISTANT",
+            content:
+              "Call 022-2345 6789 or write to support@acme.com. Which city are you in?",
+          },
+          { role: "USER", content: "Pune" },
+        ]);
+
+        expect(transcript).toBe(
+          [
+            "[USER]: how do I reach you?",
+            "[ASSISTANT]: Call [removed] or write to [removed]. Which city are you in?",
+            "[USER]: Pune",
+          ].join("\n"),
+        );
+      });
+
+      it("leaves the visitor's own phone number and email as typed", async () => {
+        const transcript = await transcriptOf([
+          { role: "USER", content: "Rahul.Mehta@Example.com, +91 98765 43210" },
+          {
+            role: "ASSISTANT",
+            content: "So rahul.mehta@example.com and 9876543210, right?",
+          },
+        ]);
+
+        expect(transcript).toContain(
+          "[USER]: Rahul.Mehta@Example.com, +91 98765 43210",
+        );
+        expect(transcript).toContain(
+          "[ASSISTANT]: So [removed] and [removed], right?",
+        );
+      });
+
+      it("never stores the marker that stands for a removed detail", async () => {
+        mockPrisma.chatSession.findUnique.mockResolvedValue(baseSession());
+        mockAi.extractFields.mockResolvedValue({
+          email: "[Removed]",
+          age: 31,
+        });
+        mockPrisma.collectedData.upsert.mockResolvedValue({});
+
+        await service.extractForSession(sessionId);
+
+        expect(
+          mockPrisma.collectedData.upsert.mock.calls[0][0].create.data,
+        ).toEqual({ age: 31 });
+      });
+
+      it("takes them out of a human teammate's message too", async () => {
+        const transcript = await transcriptOf([
+          { role: "USER", content: "please call me" },
+          {
+            role: "HUMAN_AGENT",
+            content: "This is Priya, priya@acme.com, direct line 98200 12345.",
+          },
+        ]);
+
+        expect(transcript).toContain(
+          "[ASSISTANT]: This is Priya, [removed], direct line [removed].",
+        );
+      });
+    });
+
     it("merges new values over previously captured data", async () => {
       mockPrisma.chatSession.findUnique.mockResolvedValue(
         baseSession({ collectedData: { data: { name: "Dhruv" } } }),
@@ -498,7 +588,7 @@ describe("DataExtractionService", () => {
       expect(transcript).toContain("[USER]: hi my email is me@self.com");
       // A human teammate is the business's side — never tagged [USER].
       expect(transcript).toContain(
-        "[ASSISTANT]: this is Dhruv, ping me at dhruv@biz.com",
+        "[ASSISTANT]: this is Dhruv, ping me at [removed]",
       );
       // SYSTEM event lines never reach the LLM.
       expect(transcript).not.toContain("took over");
@@ -727,6 +817,116 @@ describe("findLeadPageUrl (ADR-0020)", () => {
     expect(
       findLeadPageUrl([user("a@b.com", null)], { email: "a@b.com" }),
     ).toBeNull();
+  });
+});
+
+describe("withoutContactDetails", () => {
+  it.each([
+    [
+      "a plain email",
+      "write to support@acme.com today",
+      "write to [removed] today",
+    ],
+    [
+      "an email in capitals with dots and a plus",
+      "Mail Sales.Team+in@Acme.Co.In.",
+      "Mail [removed].",
+    ],
+    ["a mobile number", "call 9876543210", "call [removed]"],
+    [
+      "a number with +91 and spaces",
+      "call +91 98765 43210 now",
+      "call [removed] now",
+    ],
+    [
+      "a landline with dashes and brackets",
+      "office (022) 2345-6789",
+      "office ([removed]",
+    ],
+    ["a 7-digit office line", "line 2345678", "line [removed]"],
+    ["a toll-free number", "1800 123 4567", "[removed]"],
+    [
+      "a number in Devanagari digits",
+      "नंबर ९८७६५४३२१० है",
+      "नंबर [removed] है",
+    ],
+    [
+      "two contacts in one message",
+      "a@b.com or 9876543210",
+      "[removed] or [removed]",
+    ],
+  ])("takes out %s", (_case, message, expected) => {
+    expect(withoutContactDetails(message)).toBe(expected);
+  });
+
+  it.each([
+    ["a year", "Founded in 2019."],
+    ["a price", "It costs ₹4,999 a month."],
+    ["a six-digit amount", "Is 500000 your budget?"],
+    ["a pin code", "Our office is in Mumbai 400001."],
+    ["a date with dashes", "Shall I book 12-12-2026?"],
+    ["a date, year first", "Delivery on 2026.12.18."],
+    ["a time and a count", "Open 10:30 to 18:00, 24 x 7 support, 3 plans."],
+    ["a PII token", "Your account [BANK_ACCOUNT_1] is noted."],
+    [
+      "a question with no contact detail",
+      "May I have your name and phone number?",
+    ],
+  ])("keeps %s", (_case, message) => {
+    expect(withoutContactDetails(message)).toBe(message);
+  });
+
+  it.each([
+    [
+      "a number written with non-breaking hyphens",
+      "call +91‑22‑4000‑1234",
+      "call [removed]",
+    ],
+    [
+      "a number written with en dashes and spaces",
+      "call 022 – 4000 – 1234",
+      "call [removed]",
+    ],
+    ["a number split by a slash", "98765/43210", "[removed]"],
+    ["an 8-digit number in two groups", "dial 4000 1234", "dial [removed]"],
+    [
+      "a number in brackets with a country code",
+      "(+91) 22 4000 1234",
+      "([removed]",
+    ],
+    ["a number written with dots", "98765.43210", "[removed]"],
+    [
+      "a mailto link",
+      "[mail us](mailto:help@acme.com)",
+      "[mail us](mailto:[removed])",
+    ],
+  ])("takes out %s", (_case, message, expected) => {
+    expect(withoutContactDetails(message)).toBe(expected);
+  });
+
+  it.each([
+    [
+      "a date at the end of a sentence",
+      "Booked for 12-12-2026. 2 guests, right?",
+    ],
+    [
+      "a year at the end of a sentence",
+      "Founded in 2019. 500 clients trust us.",
+    ],
+    ["a pin code before a numbered line", "Pin 411001\n2. Next step"],
+    ["a date range", "From 12-12-2026 - 15-12-2026?"],
+    ["a date with slashes", "Is 18/12/2026 fine?"],
+    ["opening hours with dots", "Open 10.00 - 18.00 daily."],
+    ["opening hours with colons", "Open 10:30 - 18:00."],
+    ["a lakh amount with commas", "Is 5,00,000 your budget?"],
+  ])("keeps %s", (_case, message) => {
+    expect(withoutContactDetails(message)).toBe(message);
+  });
+
+  it("removes a phone number that follows a date", () => {
+    expect(withoutContactDetails("On 12-12-2026 call 98765 43210.")).toBe(
+      "On 12-12-2026 call [removed].",
+    );
   });
 });
 
