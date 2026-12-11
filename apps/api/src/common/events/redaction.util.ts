@@ -129,12 +129,13 @@ export function maskSessionId(id: string | null | undefined): string {
 }
 
 /**
- * Routes that carry the public session id in the path, and query params that
+ * Routes that carry a bearer id in the path (the public session id, or an
+ * invitation token), and query params that
  * carry it. Only id-like segments (16+ id characters) are masked, so static
  * route names such as /handover/inbox stay readable.
  */
 const SESSION_IN_PATH =
-  /(\/(?:public\/chat|conversations|handover|dev\/ai\/sessions)\/)([A-Za-z0-9_-]{16,})/g;
+  /(\/(?:public\/chat|conversations|handover|dev\/ai\/sessions|invitations\/check|invitations\/validate)\/)([A-Za-z0-9_-]{16,})/g;
 const SESSION_IN_QUERY =
   /([?&](?:sessionId|session|publicSessionId)=)([^&#]+)/gi;
 

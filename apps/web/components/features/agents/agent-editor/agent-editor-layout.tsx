@@ -10,7 +10,6 @@ import {
   ExternalLink,
   ArrowLeft,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -39,7 +38,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useSidebar } from "@/components/ui/sidebar";
 import { usePageHeader } from "@/components/layout/page-header";
-import { useApiClient } from "@/lib/api-client";
+import { useGuardedNavigate } from "@/components/layout/unsaved-changes-guard";
+import { ApiError, useApiClient } from "@/lib/api-client";
 import { useUpdateAgent, type Agent } from "@/hooks/use-agents";
 import { usePermissions } from "@/hooks/use-permissions";
 import {
@@ -59,6 +59,7 @@ import {
 } from "./agent-editor-sidebar";
 import { AgentEditorForm } from "./agent-editor-form";
 import { hasConsentLinkError } from "./sections/consent-settings";
+import { agentNameError, BUBBLE_TEXT_MAX, GREETING_MAX } from "./field-limits";
 import { AgentPreview, type PreviewMessage } from "./agent-preview";
 import {
   AgentEditorProvider,
@@ -70,8 +71,22 @@ import {
   type EditorDataField,
 } from "./agent-editor-context";
 
+const THEME_CONFLICT_MESSAGE =
+  "Someone else changed this agent. Reload to see their changes.";
+
+/** Server field paths that a section renders inline, and where they live. */
+const FIELD_SECTIONS: Record<string, CategoryId> = {
+  name: "general",
+  welcomeMessage: "behavior",
+  "bubble.text": "appearance",
+};
+
 // Inner component that uses context
-function AgentEditorContent() {
+function AgentEditorContent({
+  initialThemeVersion,
+}: {
+  initialThemeVersion: number;
+}) {
   const {
     agent,
     formData,
@@ -90,7 +105,7 @@ function AgentEditorContent() {
   const resetTheme = useResetAgentTheme();
   const { setOpen, open } = useSidebar();
   const { setTitle, setActions } = usePageHeader();
-  const router = useRouter();
+  const navigate = useGuardedNavigate();
   const { can } = usePermissions();
   const canUpdateAgent = can("Agent:Update");
   const editorSections = useEditorSections();
@@ -106,6 +121,9 @@ function AgentEditorContent() {
   >(null);
   const [saving, setSaving] = useState(false);
   const [resetDefaultsOpen, setResetDefaultsOpen] = useState(false);
+  const [deactivateConfirmOpen, setDeactivateConfirmOpen] = useState(false);
+  // The theme version this tab last loaded or wrote; sent with every theme write.
+  const themeVersionRef = useRef(initialThemeVersion);
 
   // Preview conversation state — holds ONLY the simulated exchange (user
   // messages + mock AI replies). The greeting is NOT stored here; it's derived
@@ -129,9 +147,7 @@ function AgentEditorContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Stable ref for toggle handler to avoid infinite re-render loop in setActions effect
-  const toggleRef = useRef<(checked: boolean) => void>(undefined);
-  toggleRef.current = async (checked: boolean) => {
+  const changeStatus = async (checked: boolean) => {
     const newStatus = checked ? "ACTIVE" : "INACTIVE";
     try {
       setStatusPending(true);
@@ -150,6 +166,14 @@ function AgentEditorContent() {
     }
   };
 
+  // Stable ref for toggle handler to avoid infinite re-render loop in setActions effect
+  const toggleRef = useRef<(checked: boolean) => void>(undefined);
+  toggleRef.current = (checked: boolean) => {
+    // Turning off takes the widget down on every site at once, so it asks first.
+    if (checked) void changeStatus(true);
+    else setDeactivateConfirmOpen(true);
+  };
+
   // Set page header title (with back button), clear on unmount
   useEffect(() => {
     setTitle(
@@ -157,7 +181,7 @@ function AgentEditorContent() {
         <Button
           variant="ghost"
           size="icon"
-          onClick={() => router.push("/dashboard/agents")}
+          onClick={() => navigate("/dashboard/agents")}
           aria-label="Back to agents"
           className="h-8 w-8 shrink-0"
         >
@@ -169,7 +193,7 @@ function AgentEditorContent() {
     return () => {
       setTitle("");
     };
-  }, [formData.name, agent.name, setTitle, router]);
+  }, [formData.name, agent.name, setTitle, navigate]);
 
   // Set page header actions (toggle + embed), update when status changes
   useEffect(() => {
@@ -235,91 +259,155 @@ function AgentEditorContent() {
     };
   }, []);
 
+  const showFirstError = useCallback(
+    (sections: Set<CategoryId>) => {
+      const first =
+        editorSections.find((s) => sections.has(s.id))?.id ?? [...sections][0];
+      if (first) setSelectedCategory(first);
+      // After the section renders, so a Save that seems to do nothing at least
+      // lands the user on the invalid field.
+      requestAnimationFrame(() => {
+        const field = scrollRef.current?.querySelector<HTMLElement>(
+          '[aria-invalid="true"]',
+        );
+        field?.scrollIntoView({ block: "center" });
+        field?.focus({ preventScroll: true });
+      });
+    },
+    [editorSections],
+  );
+
+  const reloadEditor = useCallback(() => {
+    // Clearing the cached bundle shows the loader and remounts the editor with
+    // the fresh server state, so nothing from this tab's edits lingers.
+    void queryClient.resetQueries({
+      queryKey: agentEditorConfigQueryKey(agent.id),
+    });
+  }, [queryClient, agent.id]);
+
+  const showConflict = useCallback(() => {
+    toast.error(THEME_CONFLICT_MESSAGE, {
+      duration: Infinity,
+      action: { label: "Reload", onClick: reloadEditor },
+    });
+  }, [reloadEditor]);
+
   // Ref for retry — always calls the latest handleSave without stale closure
   const handleSaveRef = useRef<() => void>(undefined);
 
   const handleSave = useCallback(async () => {
     setSaving(true);
     try {
-      // Client-side validation jumps to the offending section and aborts the
-      // save — it never toasts (toasts are reserved for API errors). Each
-      // section renders its own inline field errors; we just surface the tab.
+      // Client-side validation collects every error, shows each inline at its
+      // field, then jumps to the first section (in nav order) that has one and
+      // focuses the field. It never toasts: toasts are reserved for API errors.
+      const sectionsWithErrors = new Set<CategoryId>();
+      const errors: Record<string, string> = {};
+      const addError = (
+        section: CategoryId,
+        key?: string,
+        message?: string,
+      ) => {
+        sectionsWithErrors.add(section);
+        if (key && message) errors[key] = message;
+      };
 
       // Voice config: every control is a constrained Select/Switch, so this
-      // can't realistically fail from the UI — kept as a defensive guard so a
-      // bad config never reaches the server as a 400.
-      if (formData.voiceEnabled && formData.voiceConfig) {
-        const result = voiceConfigSchema.safeParse(formData.voiceConfig);
-        if (!result.success) {
-          setSelectedCategory("voice");
-          setSaving(false);
-          return;
-        }
+      // can't realistically fail from the UI. Kept so a bad config never
+      // reaches the server as a 400.
+      if (
+        formData.voiceEnabled &&
+        formData.voiceConfig &&
+        !voiceConfigSchema.safeParse(formData.voiceConfig).success
+      ) {
+        addError("voice");
       }
 
-      // AI / Integration config: the numeric fields render their own inline
-      // range errors (see DirectModeConfig). Jump there so the user sees them;
-      // the Advanced accordion auto-expands when an advanced field is invalid.
-      const aiResult = agentAiConfigUpdateSchema.safeParse(formData.aiConfig);
-      if (!aiResult.success) {
-        setSelectedCategory("integration");
-        setSaving(false);
-        return;
+      // The Integration section renders its own inline range errors.
+      if (!agentAiConfigUpdateSchema.safeParse(formData.aiConfig).success) {
+        addError("integration");
       }
 
       // The Privacy Notice section already shows the error under the link.
       if (canEditConsent && hasConsentLinkError(themeData.consent)) {
-        setSelectedCategory("consent");
-        setSaving(false);
-        return;
+        addError("consent");
       }
 
-      // Inline field validation (Behavior section). Empty conversation
-      // starters / fallback phrases are rejected by the server schemas
-      // (`min(1)`), so we catch them here and surface the error AT the field
-      // instead of letting the save 400. Toasts are reserved for API errors.
-      const errors: Record<string, string> = {};
+      // Only fields that will be sent are checked, so a stored value that
+      // predates a limit never blocks an unrelated save.
+      if (formData.name !== savedFormData.name) {
+        const nameError = agentNameError(formData.name);
+        if (nameError) addError("general", "name", nameError);
+      }
+      if (
+        formData.welcomeMessage !== savedFormData.welcomeMessage &&
+        formData.welcomeMessage.length > GREETING_MAX
+      ) {
+        addError(
+          "behavior",
+          "welcomeMessage",
+          `Greeting message must be ${GREETING_MAX} characters or fewer`,
+        );
+      }
+      if (hasThemeChanges && themeData.bubble.text.length > BUBBLE_TEXT_MAX) {
+        addError(
+          "appearance",
+          "bubble.text",
+          `Bubble text must be ${BUBBLE_TEXT_MAX} characters or fewer`,
+        );
+      }
+
+      // Empty conversation starters / fallback phrases are rejected by the
+      // server schemas (`min(1)`).
       themeData.starters.forEach((starter, index) => {
         if (starter.message.trim().length === 0) {
-          errors[`starters.${index}`] =
-            "Conversation starter can't be empty. Add text or remove it.";
+          addError(
+            "behavior",
+            `starters.${index}`,
+            "Conversation starter can't be empty. Add text or remove it.",
+          );
         }
       });
       formData.fallbackPhrases.forEach((phrase, index) => {
         if (phrase.trim().length === 0) {
-          errors[`fallbackPhrases.${index}`] =
-            "Fallback phrase can't be empty. Add text or remove it.";
+          addError(
+            "behavior",
+            `fallbackPhrases.${index}`,
+            "Fallback phrase can't be empty. Add text or remove it.",
+          );
         }
       });
-      if (Object.keys(errors).length > 0) {
-        setFieldErrors(errors);
-        setSelectedCategory("behavior");
-        setSaving(false);
-        return;
-      }
 
       // Data-capture fields: server rejects empty labels, malformed keys, and
-      // duplicate keys (updateDataFieldsSchema). Catch them here so the error
-      // shows AT the field instead of 400-ing.
-      const dataFieldErrors: Record<string, string> = {};
+      // duplicate keys (updateDataFieldsSchema).
       const seenKeys = new Set<string>();
       formData.dataFields.forEach((field, index) => {
         if (field.label.trim().length === 0) {
-          dataFieldErrors[`dataFields.${index}.label`] =
-            "Field label can't be empty. Add a label or remove the field.";
+          addError(
+            "dataCapture",
+            `dataFields.${index}.label`,
+            "Field label can't be empty. Add a label or remove the field.",
+          );
         }
         if (!/^[a-z][a-z0-9_]*$/.test(field.key)) {
-          dataFieldErrors[`dataFields.${index}.key`] =
-            "Key must start with a lowercase letter and use only lowercase letters, digits, and underscores.";
+          addError(
+            "dataCapture",
+            `dataFields.${index}.key`,
+            "Key must start with a lowercase letter and use only lowercase letters, digits, and underscores.",
+          );
         } else if (seenKeys.has(field.key)) {
-          dataFieldErrors[`dataFields.${index}.key`] =
-            `Duplicate key "${field.key}". Each field needs a unique key.`;
+          addError(
+            "dataCapture",
+            `dataFields.${index}.key`,
+            `Duplicate key "${field.key}". Each field needs a unique key.`,
+          );
         }
         seenKeys.add(field.key);
       });
-      if (Object.keys(dataFieldErrors).length > 0) {
-        setFieldErrors(dataFieldErrors);
-        setSelectedCategory("dataCapture");
+
+      if (sectionsWithErrors.size > 0) {
+        setFieldErrors(errors);
+        showFirstError(sectionsWithErrors);
         setSaving(false);
         return;
       }
@@ -440,7 +528,15 @@ function AgentEditorContent() {
 
       if (hasThemeChanges) {
         promises.push(
-          updateTheme.mutateAsync({ agentId: agent.id, config: themeData }),
+          updateTheme
+            .mutateAsync({
+              agentId: agent.id,
+              config: themeData,
+              expectedVersion: themeVersionRef.current,
+            })
+            .then((saved) => {
+              themeVersionRef.current = saved.version;
+            }),
         );
       }
 
@@ -534,13 +630,14 @@ function AgentEditorContent() {
 
           return {
             agent: updatedAgent,
-            // Theme envelope: `{ config, version }`. Bump version on any
-            // change so consumers that rely on it (widget ETag caching) see
-            // the update. If theme didn't change, preserve whatever was
-            // cached — synthesise from `themeData` as a last-resort fallback.
+            // Theme envelope: `{ config, version }`, with the version the
+            // server returned so a remount sends the right expectedVersion.
             theme: hasThemeChanges
-              ? { config: themeData, version: (old?.theme?.version ?? 0) + 1 }
-              : (old?.theme ?? { config: themeData, version: 0 }),
+              ? { config: themeData, version: themeVersionRef.current }
+              : (old?.theme ?? {
+                  config: themeData,
+                  version: themeVersionRef.current,
+                }),
             knowledge: newKnowledge,
             // Synthesise rows from form state (id/timestamps are placeholders
             // until the next hard reload hits the real GET).
@@ -558,9 +655,34 @@ function AgentEditorContent() {
       markSaved(formData, themeData);
       toast.success("Changes saved successfully");
     } catch (err) {
+      // The unsaved edits stay on screen until the user chooses to reload.
+      if (err instanceof ApiError && err.status === 409) {
+        showConflict();
+        return;
+      }
+
+      const serverFieldErrors = err instanceof ApiError ? err.fieldErrors : [];
+      const inlineErrors: Record<string, string> = {};
+      const inlineSections = new Set<CategoryId>();
+      for (const { field, message } of serverFieldErrors) {
+        const section = FIELD_SECTIONS[field];
+        if (section) {
+          inlineErrors[field] = message;
+          inlineSections.add(section);
+        }
+      }
+      if (inlineSections.size > 0) {
+        setFieldErrors(inlineErrors);
+        showFirstError(inlineSections);
+        return;
+      }
+
       toast.error("Failed to save changes", {
-        // The API's reason, e.g. an uploaded image that must be uploaded again.
-        description: err instanceof Error ? err.message : undefined,
+        // The API's reason, e.g. an uploaded image that must be uploaded again,
+        // or the field message of a 400 instead of "Validation failed".
+        description:
+          serverFieldErrors[0]?.message ??
+          (err instanceof Error ? err.message : undefined),
         action: {
           label: "Retry",
           onClick: () => handleSaveRef.current?.(),
@@ -582,6 +704,8 @@ function AgentEditorContent() {
     markSaved,
     queryClient,
     setFieldErrors,
+    showFirstError,
+    showConflict,
   ]);
 
   handleSaveRef.current = handleSave;
@@ -590,12 +714,25 @@ function AgentEditorContent() {
     setResetDefaultsOpen(false);
     setSaving(true);
     try {
-      const result = await resetTheme.mutateAsync({ agentId: agent.id });
-      const newTheme = result?.config ?? defaultWidgetTheme;
+      const result = await resetTheme.mutateAsync({
+        agentId: agent.id,
+        expectedVersion: themeVersionRef.current,
+      });
+      themeVersionRef.current = result.version;
+      const newTheme = result.config ?? defaultWidgetTheme;
+      queryClient.setQueryData<AgentEditorConfigResponse>(
+        agentEditorConfigQueryKey(agent.id),
+        (old) =>
+          old && {
+            ...old,
+            theme: { config: newTheme, version: result.version },
+          },
+      );
       markSaved(formData, newTheme);
       toast.success("Theme reset to defaults");
-    } catch {
-      toast.error("Failed to reset theme to defaults");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) showConflict();
+      else toast.error("Failed to reset theme to defaults");
     } finally {
       setSaving(false);
     }
@@ -767,6 +904,27 @@ function AgentEditorContent() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AlertDialog
+        open={deactivateConfirmOpen}
+        onOpenChange={setDeactivateConfirmOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Turn this agent off?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The chat widget will stop working on every website that uses this
+              agent. Visitors already chatting will not get replies.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void changeStatus(false)}>
+              Turn off
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -775,6 +933,8 @@ function AgentEditorContent() {
 interface AgentEditorLayoutProps {
   agent: Agent;
   initialThemeData?: import("@repo/validation").WidgetTheme;
+  /** Stored theme version (0 when no theme row exists yet). */
+  initialThemeVersion: number;
   /**
    * Stored AgentKnowledge (if any) fetched alongside the agent. `null` means
    * no record yet — the knowledge section shows an empty textarea.
@@ -790,6 +950,7 @@ interface AgentEditorLayoutProps {
 export function AgentEditorLayout({
   agent,
   initialThemeData,
+  initialThemeVersion,
   initialKnowledge,
   initialDataFields,
 }: AgentEditorLayoutProps) {
@@ -805,7 +966,7 @@ export function AgentEditorLayout({
       initialFormData={initialFormData}
       initialThemeData={initialThemeData}
     >
-      <AgentEditorContent />
+      <AgentEditorContent initialThemeVersion={initialThemeVersion} />
     </AgentEditorProvider>
   );
 }

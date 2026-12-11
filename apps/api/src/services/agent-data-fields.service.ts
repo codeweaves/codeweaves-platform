@@ -391,8 +391,8 @@ export class AgentDataFieldsService {
    * Current field defs come first (labelled, ordered, present even with no data
    * yet), then any orphaned keys still sitting in stored rows — e.g. from a
    * renamed field — surfaced under their raw key so nothing is silently hidden.
-   * The result is sorted by label so the table reads predictably regardless of
-   * field-definition order.
+   * Fields keep the order the agent was set up with; orphaned keys follow,
+   * sorted, because DISTINCT returns them in no fixed order.
    */
   private async buildColumns(agentId: string): Promise<CollectedDataColumn[]> {
     // Distinct keys across ALL captured rows → stable columns across pages.
@@ -416,12 +416,12 @@ export class AgentDataFieldsService {
       columns.push({ key: field.key, label: field.label });
       seen.add(field.key);
     }
-    for (const key of presentKeys) {
-      if (!seen.has(key)) columns.push({ key, label: key });
+    const orphanKeys = [...presentKeys]
+      .filter((key) => !seen.has(key))
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+    for (const key of orphanKeys) {
+      columns.push({ key, label: key });
     }
-    columns.sort((a, b) =>
-      a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
-    );
     return columns;
   }
 

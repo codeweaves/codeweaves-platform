@@ -71,6 +71,7 @@ export default function AgentDetailPage({ params }: AgentDetailPageProps) {
       // Unwrap `.config` — the bundle returns the full theme envelope
       // `{ config, version }` for ETag parity with the standalone endpoint.
       initialThemeData={data.theme?.config ?? undefined}
+      initialThemeVersion={data.theme?.version ?? 0}
       initialKnowledge={
         data.knowledge
           ? {

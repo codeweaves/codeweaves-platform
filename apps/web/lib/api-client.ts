@@ -4,6 +4,24 @@ import { useAuth } from "@clerk/nextjs";
 import { useCallback, useMemo } from "react";
 import { apiUrl } from "@/config/api";
 
+export interface ApiFieldError {
+  field: string;
+  message: string;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  /** Per-field messages from a 400 validation failure, when the API sends them. */
+  readonly fieldErrors: ApiFieldError[];
+
+  constructor(status: number, message: string, fieldErrors: ApiFieldError[]) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.fieldErrors = fieldErrors;
+  }
+}
+
 export function useApiClient() {
   const { getToken, isSignedIn } = useAuth();
 
@@ -37,7 +55,11 @@ export function useApiClient() {
 
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
-        throw new Error(error.message || `Request failed: ${response.status}`);
+        throw new ApiError(
+          response.status,
+          error.message || `Request failed: ${response.status}`,
+          Array.isArray(error.errors) ? error.errors : [],
+        );
       }
 
       // Handle empty responses (204 No Content)

@@ -4,17 +4,21 @@ import {
   ConflictException,
   BadRequestException,
   ForbiddenException,
-} from '@nestjs/common';
-import { PrismaService } from './prisma.service';
-import { Prisma } from '@prisma/client';
-import type { CreateOrganizationDto, UpdateOrganizationDto, OrganizationListQuery } from '../models/organization.dto';
-import { generateSlug, generateUniqueSlug } from '../utils/slug';
-import { OrganizationLoggerService } from '../common/logger/organization.logger';
-import { AppLogger } from '../common/logger/app-logger';
-import type { CurrentUserData } from '../decorators/current-user.decorator';
-import { isSuperAdmin } from '../common/rbac';
-import { isOrgScoped } from '../utils/tenant-filter';
-import type { TenantFilterUser } from '../utils/tenant-filter';
+} from "@nestjs/common";
+import { PrismaService } from "./prisma.service";
+import { Prisma } from "@prisma/client";
+import type {
+  CreateOrganizationDto,
+  UpdateOrganizationDto,
+  OrganizationListQuery,
+} from "../models/organization.dto";
+import { generateSlug, generateUniqueSlug } from "../utils/slug";
+import { OrganizationLoggerService } from "../common/logger/organization.logger";
+import { AppLogger } from "../common/logger/app-logger";
+import type { CurrentUserData } from "../decorators/current-user.decorator";
+import { isSuperAdmin } from "../common/rbac";
+import { isOrgScoped } from "../utils/tenant-filter";
+import type { TenantFilterUser } from "../utils/tenant-filter";
 
 const MAX_SLUG_RETRIES = 3;
 
@@ -28,19 +32,22 @@ export class OrganizationsService {
   ) {}
 
   async create(data: CreateOrganizationDto) {
+    await this.assertNameAvailable(data.name);
+
     let baseSlug: string;
     try {
       baseSlug = data.slug ?? generateSlug(data.name);
     } catch {
       throw new BadRequestException(
-        'Name must contain at least one alphanumeric character to generate a slug',
+        "Name must contain at least one alphanumeric character to generate a slug",
       );
     }
 
     for (let attempt = 0; attempt < MAX_SLUG_RETRIES; attempt++) {
-      const slug = attempt === 0
-        ? await this.resolveUniqueSlug(baseSlug)
-        : generateUniqueSlug(this.trimSlugBase(baseSlug));
+      const slug =
+        attempt === 0
+          ? await this.resolveUniqueSlug(baseSlug)
+          : generateUniqueSlug(this.trimSlugBase(baseSlug));
 
       try {
         const org = await this.prisma.organization.create({
@@ -49,23 +56,35 @@ export class OrganizationsService {
             slug,
           },
         });
-        await this.orgLogger.logOrganizationCreated(org.id, { org, request: data });
-        this.log.info('create', 'organization created', { organizationId: org.id, slug });
+        await this.orgLogger.logOrganizationCreated(org.id, {
+          org,
+          request: data,
+        });
+        this.log.info("create", "organization created", {
+          organizationId: org.id,
+          slug,
+        });
         return org;
       } catch (error) {
         if (
           error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2002'
+          error.code === "P2002"
         ) {
-          this.log.warn('create', `slug collision, retrying (attempt ${attempt + 1}/${MAX_SLUG_RETRIES})`, { slug });
+          this.log.warn(
+            "create",
+            `slug collision, retrying (attempt ${attempt + 1}/${MAX_SLUG_RETRIES})`,
+            { slug },
+          );
           if (attempt === MAX_SLUG_RETRIES - 1) {
-            throw new ConflictException('Unable to generate a unique slug. Please provide one manually.');
+            throw new ConflictException(
+              "Unable to generate a unique slug. Please provide one manually.",
+            );
           }
           continue;
         }
-        this.log.error('create', 'organization creation failed', error);
+        this.log.error("create", "organization creation failed", error);
         await this.orgLogger.logOrganizationCreationException(
-          data.name ?? 'unknown',
+          data.name ?? "unknown",
           error,
           { request: data },
         );
@@ -73,10 +92,19 @@ export class OrganizationsService {
       }
     }
 
-    throw new ConflictException('Unable to generate a unique slug. Please provide one manually.');
+    throw new ConflictException(
+      "Unable to generate a unique slug. Please provide one manually.",
+    );
   }
 
-  async findAll(query: OrganizationListQuery = { page: 1, limit: 20, sortBy: 'createdAt', sortOrder: 'desc' }) {
+  async findAll(
+    query: OrganizationListQuery = {
+      page: 1,
+      limit: 20,
+      sortBy: "createdAt",
+      sortOrder: "desc",
+    },
+  ) {
     const { page, limit, search, sortBy, sortOrder } = query;
     const skip = (page - 1) * limit;
 
@@ -85,17 +113,17 @@ export class OrganizationsService {
       ...(search
         ? {
             OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { slug: { contains: search, mode: 'insensitive' } },
+              { name: { contains: search, mode: "insensitive" } },
+              { slug: { contains: search, mode: "insensitive" } },
             ],
           }
         : {}),
     };
 
     const orderBy: Prisma.OrganizationOrderByWithRelationInput =
-      sortBy === 'usersCount'
+      sortBy === "usersCount"
         ? { users: { _count: sortOrder } }
-        : sortBy === 'agentsCount'
+        : sortBy === "agentsCount"
           ? { agents: { _count: sortOrder } }
           : { [sortBy]: sortOrder };
 
@@ -135,7 +163,7 @@ export class OrganizationsService {
    */
   async findById(id: string, user: TenantFilterUser) {
     if (isOrgScoped(user) && user.organizationId !== id) {
-      throw new NotFoundException('Organization not found');
+      throw new NotFoundException("Organization not found");
     }
 
     const organization = await this.prisma.organization.findFirst({
@@ -151,7 +179,7 @@ export class OrganizationsService {
     });
 
     if (!organization) {
-      throw new NotFoundException('Organization not found');
+      throw new NotFoundException("Organization not found");
     }
 
     return organization;
@@ -182,7 +210,7 @@ export class OrganizationsService {
     });
 
     if (!org) {
-      throw new NotFoundException('Organization not found');
+      throw new NotFoundException("Organization not found");
     }
 
     return {
@@ -216,7 +244,7 @@ export class OrganizationsService {
     });
 
     if (!existing) {
-      throw new NotFoundException('Organization not found');
+      throw new NotFoundException("Organization not found");
     }
 
     const now = new Date();
@@ -242,7 +270,7 @@ export class OrganizationsService {
       cascadedAgents: agentsResult.count,
       cascadedUsers: usersResult.count,
     });
-    this.log.info('delete', 'organization soft-deleted', {
+    this.log.info("delete", "organization soft-deleted", {
       organizationId: id,
       cascadedAgents: agentsResult.count,
       cascadedUsers: usersResult.count,
@@ -266,16 +294,22 @@ export class OrganizationsService {
    */
   private assertCanDelete(_orgId: string, user: CurrentUserData): void {
     if (isSuperAdmin(user)) return;
-    throw new ForbiddenException('You do not have permission to delete this organization');
+    throw new ForbiddenException(
+      "You do not have permission to delete this organization",
+    );
   }
 
   async update(id: string, data: UpdateOrganizationDto) {
+    if (data.name !== undefined) {
+      await this.assertNameAvailable(data.name, id);
+    }
+
     if (data.slug) {
       const existing = await this.prisma.organization.findFirst({
         where: { slug: data.slug, NOT: { id }, deletedAt: null },
       });
       if (existing) {
-        throw new ConflictException('Slug is already in use');
+        throw new ConflictException("Slug is already in use");
       }
     }
 
@@ -287,25 +321,55 @@ export class OrganizationsService {
           ...(data.slug !== undefined && { slug: data.slug }),
         },
       });
-      await this.orgLogger.logOrganizationUpdated(org.id, { org, request: data });
-      this.log.info('update', 'organization updated', { organizationId: org.id });
+      await this.orgLogger.logOrganizationUpdated(org.id, {
+        org,
+        request: data,
+      });
+      this.log.info("update", "organization updated", {
+        organizationId: org.id,
+      });
       return org;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2025'
+        error.code === "P2025"
       ) {
-        throw new NotFoundException('Organization not found');
+        throw new NotFoundException("Organization not found");
       }
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
+        error.code === "P2002"
       ) {
-        throw new ConflictException('Slug is already in use');
+        throw new ConflictException("Slug is already in use");
       }
-      this.log.error('update', 'organization update failed', error, { organizationId: id });
-      await this.orgLogger.logOrganizationUpdateException(id, error, { request: data });
+      this.log.error("update", "organization update failed", error, {
+        organizationId: id,
+      });
+      await this.orgLogger.logOrganizationUpdateException(id, error, {
+        request: data,
+      });
       throw error;
+    }
+  }
+
+  /**
+   * Organization pickers show names, so two live organizations must not share
+   * one. Checked by query, not a unique index: existing data may already hold
+   * duplicates.
+   */
+  private async assertNameAvailable(name: string, excludeId?: string) {
+    const taken = await this.prisma.organization.findFirst({
+      where: {
+        name: { equals: name.trim(), mode: "insensitive" },
+        deletedAt: null,
+        ...(excludeId && { NOT: { id: excludeId } }),
+      },
+      select: { id: true },
+    });
+    if (taken) {
+      throw new ConflictException(
+        "An organization with this name already exists.",
+      );
     }
   }
 
@@ -324,6 +388,6 @@ export class OrganizationsService {
   private trimSlugBase(slug: string): string {
     const maxBaseLength = 100 - 7; // 100 max slug - "-" - 6-char suffix
     if (slug.length <= maxBaseLength) return slug;
-    return slug.slice(0, maxBaseLength).replace(/-$/, '');
+    return slug.slice(0, maxBaseLength).replace(/-$/, "");
   }
 }

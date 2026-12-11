@@ -5,6 +5,11 @@
  * with user-friendly messages and retry metadata.
  */
 
+/** Server code: the agent was switched off or deleted. */
+export const AGENT_UNAVAILABLE = "AGENT_UNAVAILABLE";
+export const AGENT_UNAVAILABLE_MESSAGE =
+  "Chat is unavailable right now. Please try again later.";
+
 export class WidgetApiError extends Error {
   readonly status: number;
   readonly userMessage: string;

@@ -16,6 +16,7 @@ import {
   widgetThemeSchema,
   partialWidgetThemeSchema,
   defaultWidgetTheme,
+  BUBBLE_TEXT_MAX_LENGTH,
 } from "@repo/validation";
 import type { WidgetTheme } from "@repo/validation";
 
@@ -417,6 +418,50 @@ describe("Theme Validation Schemas", () => {
           delayMs: 30001,
         }),
       ).toThrow();
+    });
+
+    const bubbleWithText = (text: string) => ({
+      enabled: true,
+      text,
+      backgroundColor: "#fff",
+      textColor: "#000",
+      delayMs: 3000,
+    });
+
+    it("limits bubble text to what the widget can show, with a clear message", () => {
+      expect(
+        bubbleConfigSchema.safeParse(
+          bubbleWithText("x".repeat(BUBBLE_TEXT_MAX_LENGTH)),
+        ).success,
+      ).toBe(true);
+
+      const tooLong = bubbleConfigSchema.safeParse(
+        bubbleWithText("x".repeat(BUBBLE_TEXT_MAX_LENGTH + 1)),
+      );
+      expect(tooLong.success).toBe(false);
+      expect(tooLong.error?.issues[0]?.message).toBe(
+        "Bubble text must be 120 characters or fewer",
+      );
+    });
+
+    it("refuses an over-long bubble text in a PATCH too", () => {
+      expect(
+        partialWidgetThemeSchema.safeParse({
+          bubble: { text: "x".repeat(BUBBLE_TEXT_MAX_LENGTH + 1) },
+        }).success,
+      ).toBe(false);
+    });
+
+    it("keeps an empty bubble text and an empty header title valid", () => {
+      expect(bubbleConfigSchema.safeParse(bubbleWithText("")).success).toBe(
+        true,
+      );
+      expect(
+        widgetThemeSchema.safeParse({
+          ...defaultWidgetTheme,
+          header: { ...defaultWidgetTheme.header, title: "" },
+        }).success,
+      ).toBe(true);
     });
 
     it("should accept delayMs at max boundary", () => {

@@ -1,6 +1,6 @@
-'use client';
+"use client";
 
-import { useState } from 'react';
+import { useState } from "react";
 import {
   Loader2,
   Copy,
@@ -8,15 +8,15 @@ import {
   AlertTriangle,
   Trash2,
   Plug,
-} from 'lucide-react';
-import { toast } from 'sonner';
+} from "lucide-react";
+import { toast } from "sonner";
 
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { InfoTooltip } from "@/components/ui/info-tooltip";
 import {
   AlertDialog,
   AlertDialogTrigger,
@@ -27,27 +27,28 @@ import {
   AlertDialogFooter,
   AlertDialogCancel,
   AlertDialogAction,
-} from '@/components/ui/alert-dialog';
-import { apiUrl } from '@/config/api';
-import { usePermissions } from '@/hooks/use-permissions';
+} from "@/components/ui/alert-dialog";
+import { apiUrl } from "@/config/api";
+import { cn } from "@/lib/utils";
+import { usePermissions } from "@/hooks/use-permissions";
 import {
   useWhatsappChannel,
   useConnectWhatsappChannel,
   useUpdateWhatsappChannel,
   useDisconnectWhatsappChannel,
   type WhatsappChannel,
-} from '@/hooks/use-whatsapp-channel';
-import { useAgentEditor } from '../agent-editor-context';
-import { ToggleRow } from '../toggle-row';
+} from "@/hooks/use-whatsapp-channel";
+import { useAgentEditor } from "../agent-editor-context";
+import { ToggleRow } from "../toggle-row";
 
 const STATUS_BADGE: Record<
-  WhatsappChannel['status'],
-  { label: string; variant: 'default' | 'secondary' | 'destructive' }
+  WhatsappChannel["status"],
+  { label: string; variant: "default" | "secondary" | "destructive" }
 > = {
-  CONNECTED: { label: 'Connected', variant: 'default' },
-  PENDING: { label: 'Pending', variant: 'secondary' },
-  DISCONNECTED: { label: 'Disconnected', variant: 'secondary' },
-  ERROR: { label: 'Error', variant: 'destructive' },
+  CONNECTED: { label: "Connected", variant: "default" },
+  PENDING: { label: "Pending", variant: "secondary" },
+  DISCONNECTED: { label: "Disconnected", variant: "secondary" },
+  ERROR: { label: "Error", variant: "destructive" },
 };
 
 interface ConnectFields {
@@ -59,18 +60,62 @@ interface ConnectFields {
 }
 
 const EMPTY_FIELDS: ConnectFields = {
-  displayPhone: '',
-  phoneNumberId: '',
-  wabaId: '',
-  accessToken: '',
-  verifiedName: '',
+  displayPhone: "",
+  phoneNumberId: "",
+  wabaId: "",
+  accessToken: "",
+  verifiedName: "",
 };
+
+const REQUIRED_FIELD_ERRORS: Partial<Record<keyof ConnectFields, string>> = {
+  displayPhone: "Display number is required",
+  phoneNumberId: "Phone number ID is required",
+  wabaId: "WhatsApp Business Account ID is required",
+  accessToken: "Access token is required",
+};
+
+function ConnectField({
+  id,
+  label,
+  error,
+  hint,
+  ...inputProps
+}: {
+  id: keyof ConnectFields;
+  label: React.ReactNode;
+  error?: string;
+  hint?: string;
+} & Omit<React.ComponentProps<typeof Input>, "id">) {
+  const inputId = `whatsapp-${id}`;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={inputId} className="text-sm font-medium">
+        {label}
+      </Label>
+      <Input
+        id={inputId}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${inputId}-error` : undefined}
+        className={cn(
+          error && "border-destructive focus-visible:ring-destructive/30",
+        )}
+        {...inputProps}
+      />
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {error && (
+        <p id={`${inputId}-error`} className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function WhatsappSettings() {
   const { can } = usePermissions();
   const { agent } = useAgentEditor();
 
-  const isAdmin = can('WhatsappChannel:Read');
+  const isAdmin = can("WhatsappChannel:Read");
 
   const channelQuery = useWhatsappChannel(agent.id);
   const connect = useConnectWhatsappChannel(agent.id);
@@ -78,15 +123,20 @@ export function WhatsappSettings() {
   const disconnect = useDisconnectWhatsappChannel(agent.id);
 
   const [fields, setFields] = useState<ConnectFields>(EMPTY_FIELDS);
+  const [errors, setErrors] = useState<
+    Partial<Record<keyof ConnectFields, string>>
+  >({});
 
   // Connecting a number stores an access token — gate to admins like the
   // Integration section.
   if (!isAdmin) return null;
 
-  const webhookUrl = apiUrl('/public/whatsapp/webhook');
+  const webhookUrl = apiUrl("/public/whatsapp/webhook");
 
-  const setField = (key: keyof ConnectFields, value: string) =>
+  const setField = (key: keyof ConnectFields, value: string) => {
     setFields((prev) => ({ ...prev, [key]: value }));
+    setErrors((prev) => ({ ...prev, [key]: undefined }));
+  };
 
   const copy = (value: string, label: string) => {
     void navigator.clipboard.writeText(value);
@@ -94,13 +144,13 @@ export function WhatsappSettings() {
   };
 
   const handleConnect = () => {
-    if (
-      !fields.displayPhone.trim() ||
-      !fields.phoneNumberId.trim() ||
-      !fields.wabaId.trim() ||
-      !fields.accessToken.trim()
-    ) {
-      toast.error('Display number, Phone number ID, WABA ID and token are required.');
+    const missing = Object.fromEntries(
+      Object.entries(REQUIRED_FIELD_ERRORS).filter(
+        ([key]) => !fields[key as keyof ConnectFields].trim(),
+      ),
+    );
+    if (Object.keys(missing).length > 0) {
+      setErrors(missing);
       return;
     }
     connect.mutate(
@@ -113,18 +163,18 @@ export function WhatsappSettings() {
       },
       {
         onSuccess: () => {
-          toast.success('WhatsApp number connected');
+          toast.success("WhatsApp number connected");
           setFields(EMPTY_FIELDS);
         },
-        onError: (err) => toast.error(err.message || 'Failed to connect'),
+        onError: (err) => toast.error(err.message || "Failed to connect"),
       },
     );
   };
 
   const handleDisconnect = () => {
     disconnect.mutate(undefined, {
-      onSuccess: () => toast.success('WhatsApp number disconnected'),
-      onError: (err) => toast.error(err.message || 'Failed to disconnect'),
+      onSuccess: () => toast.success("WhatsApp number disconnected"),
+      onError: (err) => toast.error(err.message || "Failed to disconnect"),
     });
   };
 
@@ -134,9 +184,9 @@ export function WhatsappSettings() {
       {
         onSuccess: () =>
           toast.success(
-            enabled ? 'Voice replies enabled' : 'Voice replies disabled',
+            enabled ? "Voice replies enabled" : "Voice replies disabled",
           ),
-        onError: (err) => toast.error(err.message || 'Failed to update'),
+        onError: (err) => toast.error(err.message || "Failed to update"),
       },
     );
   };
@@ -152,9 +202,9 @@ export function WhatsappSettings() {
             label="WhatsApp"
             content={
               <p>
-                The agent answers on WhatsApp with the{' '}
-                <strong>same prompt and knowledge</strong> it uses in the website
-                widget. There is nothing separate to configure.
+                The agent answers on WhatsApp with the{" "}
+                <strong>same prompt and knowledge</strong> it uses in the
+                website widget. There is nothing separate to configure.
               </p>
             }
           />
@@ -174,8 +224,9 @@ export function WhatsappSettings() {
             content={
               <>
                 <p>
-                  In the Meta dashboard, go to <strong>App → WhatsApp →
-                  Configuration</strong> and set this as the Callback URL.
+                  In the Meta dashboard, go to{" "}
+                  <strong>App → WhatsApp → Configuration</strong> and set this
+                  as the Callback URL.
                 </p>
                 <p>The verify token is configured on the server, not here.</p>
               </>
@@ -191,7 +242,7 @@ export function WhatsappSettings() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => copy(webhookUrl, 'Callback URL')}
+            onClick={() => copy(webhookUrl, "Callback URL")}
           >
             <Copy className="h-4 w-4" />
           </Button>
@@ -224,82 +275,85 @@ export function WhatsappSettings() {
               content={
                 <>
                   <p>
-                    Find these in the Meta dashboard under{' '}
+                    Find these in the Meta dashboard under{" "}
                     <strong>App → WhatsApp → API Setup</strong>.
                   </p>
                   <p>
-                    Self-serve onboarding via Embedded Signup is coming later. For now
-                    these are entered by hand.
+                    Self-serve onboarding via Embedded Signup is coming later.
+                    For now these are entered by hand.
                   </p>
                 </>
               }
             />
           </div>
 
-          <div className="space-y-2">
-            <Label className="text-sm font-medium">Display number</Label>
-            <Input
-              value={fields.displayPhone}
-              onChange={(e) => setField('displayPhone', e.target.value)}
-              placeholder="+1 555 010 1234"
-              autoComplete="off"
-            />
-          </div>
+          <ConnectField
+            id="displayPhone"
+            label="Display number"
+            error={errors.displayPhone}
+            value={fields.displayPhone}
+            onChange={(e) => setField("displayPhone", e.target.value)}
+            placeholder="+1 555 010 1234"
+            autoComplete="off"
+          />
 
-          <div className="space-y-2">
-            <Label className="text-sm font-medium">Phone number ID</Label>
-            <Input
-              value={fields.phoneNumberId}
-              onChange={(e) => setField('phoneNumberId', e.target.value)}
-              placeholder="1234567890"
-              autoComplete="off"
-            />
-          </div>
+          <ConnectField
+            id="phoneNumberId"
+            label="Phone number ID"
+            error={errors.phoneNumberId}
+            value={fields.phoneNumberId}
+            onChange={(e) => setField("phoneNumberId", e.target.value)}
+            placeholder="1234567890"
+            autoComplete="off"
+          />
 
-          <div className="space-y-2">
-            <Label className="text-sm font-medium">WhatsApp Business Account ID</Label>
-            <Input
-              value={fields.wabaId}
-              onChange={(e) => setField('wabaId', e.target.value)}
-              placeholder="1098765432"
-              autoComplete="off"
-            />
-          </div>
+          <ConnectField
+            id="wabaId"
+            label="WhatsApp Business Account ID"
+            error={errors.wabaId}
+            value={fields.wabaId}
+            onChange={(e) => setField("wabaId", e.target.value)}
+            placeholder="1098765432"
+            autoComplete="off"
+          />
 
-          <div className="space-y-2">
-            <Label className="text-sm font-medium">Access token</Label>
-            <Input
-              type="password"
-              value={fields.accessToken}
-              onChange={(e) => setField('accessToken', e.target.value)}
-              placeholder="EAAG..."
-              autoComplete="new-password"
-            />
-            <p className="text-xs text-muted-foreground">
-              Stored encrypted. Never shown again after saving.
-            </p>
-          </div>
+          <ConnectField
+            id="accessToken"
+            label="Access token"
+            error={errors.accessToken}
+            hint="Stored encrypted. Never shown again after saving."
+            type="password"
+            value={fields.accessToken}
+            onChange={(e) => setField("accessToken", e.target.value)}
+            placeholder="EAAG..."
+            autoComplete="new-password"
+          />
 
-          <div className="space-y-2">
-            <Label className="text-sm font-medium">
-              Business display name{' '}
-              <span className="text-muted-foreground">(optional)</span>
-            </Label>
-            <Input
-              value={fields.verifiedName}
-              onChange={(e) => setField('verifiedName', e.target.value)}
-              placeholder="Acme Support"
-              autoComplete="off"
-            />
-          </div>
+          <ConnectField
+            id="verifiedName"
+            label={
+              <>
+                Business display name{" "}
+                <span className="text-muted-foreground">(optional)</span>
+              </>
+            }
+            value={fields.verifiedName}
+            onChange={(e) => setField("verifiedName", e.target.value)}
+            placeholder="Acme Support"
+            autoComplete="off"
+          />
 
-          <Button type="button" onClick={handleConnect} disabled={connect.isPending}>
+          <Button
+            type="button"
+            onClick={handleConnect}
+            disabled={connect.isPending}
+          >
             {connect.isPending ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" /> Connecting…
               </>
             ) : (
-              'Connect WhatsApp'
+              "Connect WhatsApp"
             )}
           </Button>
         </div>
@@ -329,9 +383,9 @@ function ConnectedCard({
     <div className="space-y-4 rounded-lg border p-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          {channel.status === 'CONNECTED' ? (
+          {channel.status === "CONNECTED" ? (
             <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-          ) : channel.status === 'ERROR' ? (
+          ) : channel.status === "ERROR" ? (
             <AlertTriangle className="h-5 w-5 text-destructive" />
           ) : (
             <Plug className="h-5 w-5 text-muted-foreground" />
@@ -355,7 +409,7 @@ function ConnectedCard({
             {channel.phoneNumberId}
             <button
               type="button"
-              onClick={() => onCopy(channel.phoneNumberId, 'Phone number ID')}
+              onClick={() => onCopy(channel.phoneNumberId, "Phone number ID")}
               className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
               aria-label="Copy phone number ID"
             >
@@ -377,8 +431,8 @@ function ConnectedCard({
           label="Reply with a voice note"
           info={
             <p>
-              When a customer sends a voice note, answer with a voice note instead of
-              text. Typed messages still get text replies either way.
+              When a customer sends a voice note, answer with a voice note
+              instead of text. Typed messages still get text replies either way.
             </p>
           }
           checked={channel.voiceReplyEnabled}
@@ -405,8 +459,8 @@ function ConnectedCard({
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect WhatsApp?</AlertDialogTitle>
             <AlertDialogDescription>
-              This agent will stop receiving and replying to WhatsApp messages on{' '}
-              {channel.displayPhone}. You can reconnect later by entering the
+              This agent will stop receiving and replying to WhatsApp messages
+              on {channel.displayPhone}. You can reconnect later by entering the
               number details again.
             </AlertDialogDescription>
           </AlertDialogHeader>
