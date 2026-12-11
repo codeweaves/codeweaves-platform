@@ -754,7 +754,7 @@ describe("UsersService", () => {
 
       expect(capturedInvUpdate).toEqual({
         where: { id: mockInvitation.id },
-        data: { status: InvitationStatus.ACCEPTED },
+        data: { status: InvitationStatus.ACCEPTED, clerkTicketUrl: null },
       });
     });
 
