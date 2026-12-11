@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useState, useMemo } from 'react';
-import { toast } from 'sonner';
+import { useState, useMemo } from "react";
+import { toast } from "sonner";
 
 import {
   Dialog,
@@ -11,55 +11,61 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { useCreateOrganization } from '@/hooks/use-organizations';
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useCreateOrganization } from "@/hooks/use-organizations";
+import { ApiError } from "@/lib/api-client";
+import { ORG_NAME_MAX, ORG_NAME_MIN } from "./organization-name-limits";
 
 function generateSlugPreview(name: string): string {
   return name
     .toLowerCase()
     .trim()
-    .replace(/[^a-z0-9\s-]/g, '')
-    .replace(/[\s]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/[\s]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
 }
 
 export function CreateOrganizationDialog() {
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [error, setError] = useState('');
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
   const createOrganization = useCreateOrganization();
 
   const slugPreview = useMemo(() => generateSlugPreview(name), [name]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setError("");
 
-    if (name.trim().length < 3) {
-      setError('Name must be at least 3 characters');
+    if (name.trim().length < ORG_NAME_MIN) {
+      setError(`Name must be at least ${ORG_NAME_MIN} characters`);
       return;
     }
 
     try {
       await createOrganization.mutateAsync({ name: name.trim() });
-      toast.success('Organization created successfully');
+      toast.success("Organization created successfully");
       setOpen(false);
-      setName('');
+      setName("");
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to create organization';
-      setError(message);
+      // A 409 carries "An organization with this name already exists."
+      setError(
+        err instanceof ApiError
+          ? (err.fieldErrors[0]?.message ?? err.message)
+          : "Failed to create organization",
+      );
     }
   };
 
   const handleOpenChange = (isOpen: boolean) => {
     setOpen(isOpen);
     if (!isOpen) {
-      setName('');
-      setError('');
+      setName("");
+      setError("");
     }
   };
 
@@ -88,11 +94,33 @@ export function CreateOrganizationDialog() {
                 id="org-name"
                 placeholder="e.g. Acme Corp"
                 value={name}
-                onChange={(e) => setName(e.target.value.trimStart())}
-                maxLength={100}
+                onChange={(e) => {
+                  setName(e.target.value.trimStart());
+                  setError("");
+                }}
+                maxLength={ORG_NAME_MAX}
                 disabled={createOrganization.isPending}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={
+                  error ? "org-name-error org-name-count" : "org-name-count"
+                }
                 autoFocus
               />
+              <div className="flex items-start justify-between gap-2">
+                {error ? (
+                  <p id="org-name-error" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                ) : (
+                  <span />
+                )}
+                <p
+                  id="org-name-count"
+                  className="shrink-0 text-xs text-muted-foreground tabular-nums"
+                >
+                  {name.length}/{ORG_NAME_MAX}
+                </p>
+              </div>
             </div>
             {slugPreview && (
               <div className="grid gap-2">
@@ -101,9 +129,6 @@ export function CreateOrganizationDialog() {
                   {slugPreview}
                 </p>
               </div>
-            )}
-            {error && (
-              <p className="text-sm text-destructive">{error}</p>
             )}
           </div>
           <DialogFooter>
@@ -117,9 +142,12 @@ export function CreateOrganizationDialog() {
             </Button>
             <Button
               type="submit"
-              disabled={createOrganization.isPending || name.trim().length < 3}
+              disabled={
+                createOrganization.isPending ||
+                name.trim().length < ORG_NAME_MIN
+              }
             >
-              {createOrganization.isPending ? 'Creating...' : 'Create'}
+              {createOrganization.isPending ? "Creating..." : "Create"}
             </Button>
           </DialogFooter>
         </form>

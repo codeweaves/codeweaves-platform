@@ -1,3 +1,20 @@
+import { z } from "zod";
+
+/**
+ * The theme version the editor loaded; a stale one makes the write a 409.
+ * The global ValidationPipe has already turned the query string into a number
+ * by the time this runs, so both forms are accepted.
+ */
+export const expectedVersionQuerySchema = z
+  .union(
+    [
+      z.number().int().nonnegative(),
+      z.string().regex(/^\d+$/).transform(Number),
+    ],
+    "expectedVersion must be a whole number",
+  )
+  .optional();
+
 export {
   iconConfigSchema,
   headerConfigSchema,
@@ -16,7 +33,7 @@ export {
   widgetThemeSchema,
   partialWidgetThemeSchema,
   defaultWidgetTheme,
-} from '@repo/validation';
+} from "@repo/validation";
 
 export type {
   IconConfig,
@@ -35,4 +52,4 @@ export type {
   BrandingConfig,
   WidgetTheme,
   PartialWidgetTheme,
-} from '@repo/validation';
+} from "@repo/validation";

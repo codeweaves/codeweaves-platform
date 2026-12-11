@@ -242,15 +242,19 @@ function ModelConfig({
     (m) => m.value === modelSelectValue,
   );
 
-  // The advanced numeric fields live in a collapsed accordion. If either is
-  // out of range, default the accordion open so its inline error is visible —
-  // e.g. when a save attempt jumps the user to this tab. `defaultValue` is
-  // evaluated on mount, and switching tabs remounts this section.
-  const advancedInvalid =
+  const maxTokensInvalid =
+    (aiConfig.maxTokens ?? 0) < 1 || (aiConfig.maxTokens ?? 0) > 32000;
+  const contextInvalid =
     (aiConfig.maxContextMessages ?? 0) < 1 ||
-    (aiConfig.maxContextMessages ?? 0) > 100 ||
+    (aiConfig.maxContextMessages ?? 0) > 100;
+  const inputInvalid =
     (aiConfig.maxInputTokens ?? 0) < 500 ||
     (aiConfig.maxInputTokens ?? 0) > 1_000_000;
+  // The advanced numeric fields live in a collapsed accordion. It stays open
+  // while one of them is out of range, so its inline error is visible when a
+  // save attempt sends the user here.
+  const advancedInvalid = contextInvalid || inputInvalid;
+  const [advancedOpen, setAdvancedOpen] = useState(advancedInvalid);
 
   return (
     <div className="space-y-5 rounded-lg border bg-muted/20 p-4">
@@ -310,7 +314,7 @@ function ModelConfig({
       {/* Max output tokens ---------------------------------------------- */}
       <div className="space-y-2">
         <div className="flex items-center gap-1.5">
-          <Label className="text-sm font-medium">
+          <Label htmlFor="maxTokens" className="text-sm font-medium">
             Max response length (tokens)
           </Label>
           <InfoTooltip
@@ -324,11 +328,13 @@ function ModelConfig({
           />
         </div>
         <Input
+          id="maxTokens"
           type="number"
           // No `min`/`max` HTML attrs — let users type freely (including
           // clearing the field and retyping). The 1-32000 range is enforced by
           // the inline error below + the save-time guard, instead of silently
           // rejecting keystrokes.
+          aria-invalid={maxTokensInvalid || undefined}
           value={aiConfig.maxTokens ?? ""}
           onChange={(e) => {
             const raw = e.target.value;
@@ -339,7 +345,7 @@ function ModelConfig({
         <p className="text-xs text-muted-foreground">
           Range 1&ndash;32000. Default 4096.
         </p>
-        {(aiConfig.maxTokens ?? 0) < 1 || (aiConfig.maxTokens ?? 0) > 32000 ? (
+        {maxTokensInvalid ? (
           <p className="text-xs text-destructive">
             Must be between 1 and 32000.
           </p>
@@ -350,7 +356,8 @@ function ModelConfig({
       <Accordion
         type="single"
         collapsible
-        defaultValue={advancedInvalid ? "advanced" : undefined}
+        value={advancedOpen || advancedInvalid ? "advanced" : ""}
+        onValueChange={(value) => setAdvancedOpen(value === "advanced")}
       >
         <AccordionItem value="advanced" className="border-b-0">
           <AccordionTrigger className="cursor-pointer py-2 text-sm font-medium">
@@ -359,11 +366,16 @@ function ModelConfig({
           <AccordionContent className="space-y-4 pt-2">
             {/* Max context messages */}
             <div className="space-y-2">
-              <Label className="text-sm font-medium">
+              <Label
+                htmlFor="maxContextMessages"
+                className="text-sm font-medium"
+              >
                 Past messages to remember
               </Label>
               <Input
+                id="maxContextMessages"
                 type="number"
+                aria-invalid={contextInvalid || undefined}
                 value={aiConfig.maxContextMessages ?? ""}
                 onChange={(e) => {
                   const raw = e.target.value;
@@ -375,8 +387,7 @@ function ModelConfig({
               <p className="text-xs text-muted-foreground">
                 Hard cap. Older messages are dropped. Range 1-100. Default 20.
               </p>
-              {(aiConfig.maxContextMessages ?? 0) < 1 ||
-              (aiConfig.maxContextMessages ?? 0) > 100 ? (
+              {contextInvalid ? (
                 <p className="text-xs text-destructive">
                   Must be between 1 and 100.
                 </p>
@@ -386,7 +397,7 @@ function ModelConfig({
             {/* Max input tokens */}
             <div className="space-y-2">
               <div className="flex items-center gap-1.5">
-                <Label className="text-sm font-medium">
+                <Label htmlFor="maxInputTokens" className="text-sm font-medium">
                   Input token budget
                 </Label>
                 <InfoTooltip
@@ -408,7 +419,9 @@ function ModelConfig({
                 />
               </div>
               <Input
+                id="maxInputTokens"
                 type="number"
+                aria-invalid={inputInvalid || undefined}
                 value={aiConfig.maxInputTokens ?? ""}
                 onChange={(e) => {
                   const raw = e.target.value;
@@ -420,8 +433,7 @@ function ModelConfig({
               <p className="text-xs text-muted-foreground">
                 Range 500&ndash;1,000,000. Default 8000.
               </p>
-              {(aiConfig.maxInputTokens ?? 0) < 500 ||
-              (aiConfig.maxInputTokens ?? 0) > 1_000_000 ? (
+              {inputInvalid ? (
                 <p className="text-xs text-destructive">
                   Must be between 500 and 1,000,000.
                 </p>

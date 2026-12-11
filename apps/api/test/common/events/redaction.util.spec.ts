@@ -274,6 +274,14 @@ describe("maskSessionInUrl", () => {
       "/api/klivo/v1/public/chat/b442f8cc…/poll",
     ],
     [
+      `/api/klivo/v1/invitations/check/${id}`,
+      "/api/klivo/v1/invitations/check/b442f8cc…",
+    ],
+    [
+      `/api/klivo/v1/invitations/validate/${id}`,
+      "/api/klivo/v1/invitations/validate/b442f8cc…",
+    ],
+    [
       `/api/klivo/v1/conversations/${id}`,
       "/api/klivo/v1/conversations/b442f8cc…",
     ],

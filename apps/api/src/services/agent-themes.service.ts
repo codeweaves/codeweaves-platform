@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -29,6 +30,9 @@ const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 // transaction timeout. Prisma's 5s default is short when several writes to
 // one agent arrive together over a slow database link.
 const THEME_WRITE_TRANSACTION = { maxWait: 5_000, timeout: 15_000 };
+
+export const STALE_THEME_MESSAGE =
+  "Someone else changed this agent. Reload to see their changes.";
 
 function toJsonValue(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
@@ -87,6 +91,7 @@ export class AgentThemesService {
     agentId: string,
     config: WidgetTheme,
     user: CurrentUserData,
+    expectedVersion?: number,
   ) {
     const agent = await this.ensureAgentAccess(agentId, user);
 
@@ -121,11 +126,12 @@ export class AgentThemesService {
         // exactly what the widget shows and the consent rows snapshot.
         const jsonConfig = toJsonValue(withNormalizedConsent(safeConfig));
 
-        const theme = await tx.agentTheme.upsert({
-          where: { agentId },
-          create: { agentId, config: jsonConfig, version: 1 },
-          update: { config: jsonConfig, version: { increment: 1 } },
-        });
+        const theme = await this.writeTheme(
+          tx,
+          agentId,
+          jsonConfig,
+          expectedVersion,
+        );
         return { theme, previousConfig: existing?.config, safeConfig };
       }, THEME_WRITE_TRANSACTION);
 
@@ -156,6 +162,7 @@ export class AgentThemesService {
     agentId: string,
     partialConfig: PartialWidgetTheme,
     user: CurrentUserData,
+    expectedVersion?: number,
   ) {
     const agent = await this.ensureAgentAccess(agentId, user);
 
@@ -213,11 +220,7 @@ export class AgentThemesService {
       });
       const jsonConfig = toJsonValue(withNormalizedConsent(merged));
 
-      return tx.agentTheme.upsert({
-        where: { agentId },
-        create: { agentId, config: jsonConfig, version: 1 },
-        update: { config: jsonConfig, version: { increment: 1 } },
-      });
+      return this.writeTheme(tx, agentId, jsonConfig, expectedVersion);
     }, THEME_WRITE_TRANSACTION);
 
     await this.agentLogger.logThemeUpdated(agentId, user.id);
@@ -243,7 +246,11 @@ export class AgentThemesService {
     return { config: theme.config as WidgetTheme, version: theme.version };
   }
 
-  async resetTheme(agentId: string, user: CurrentUserData) {
+  async resetTheme(
+    agentId: string,
+    user: CurrentUserData,
+    expectedVersion?: number,
+  ) {
     const agent = await this.ensureAgentAccess(agentId, user);
 
     const { theme, previousConfig, resetConfig } =
@@ -263,11 +270,12 @@ export class AgentThemesService {
         );
         const jsonConfig = toJsonValue(resetConfig);
 
-        const theme = await tx.agentTheme.upsert({
-          where: { agentId },
-          create: { agentId, config: jsonConfig, version: 1 },
-          update: { config: jsonConfig, version: { increment: 1 } },
-        });
+        const theme = await this.writeTheme(
+          tx,
+          agentId,
+          jsonConfig,
+          expectedVersion,
+        );
         return { theme, previousConfig: existing?.config, resetConfig };
       }, THEME_WRITE_TRANSACTION);
 
@@ -333,6 +341,47 @@ export class AgentThemesService {
     agentId: string,
   ): Promise<void> {
     await tx.$queryRaw`SELECT 1 FROM agents WHERE id = ${agentId} FOR NO KEY UPDATE`;
+  }
+
+  /**
+   * Store the theme and bump its version. With `expectedVersion`, the write
+   * happens only if the stored version still matches (a missing row counts as
+   * 0, as getTheme reports it), so an editor working from an older copy gets a
+   * 409 instead of silently replacing someone else's save. The match and the
+   * write are one statement, not a read followed by a write.
+   */
+  private async writeTheme(
+    tx: Prisma.TransactionClient,
+    agentId: string,
+    config: Prisma.InputJsonValue,
+    expectedVersion: number | undefined,
+  ) {
+    if (expectedVersion === undefined) {
+      return tx.agentTheme.upsert({
+        where: { agentId },
+        create: { agentId, config, version: 1 },
+        update: { config, version: { increment: 1 } },
+      });
+    }
+
+    const { count } =
+      expectedVersion === 0
+        ? await tx.agentTheme.createMany({
+            data: { agentId, config, version: 1 },
+            skipDuplicates: true,
+          })
+        : await tx.agentTheme.updateMany({
+            where: { agentId, version: expectedVersion },
+            data: { config, version: { increment: 1 } },
+          });
+    if (count === 0) {
+      this.log.warn("writeTheme", "stale theme write refused", {
+        agentId,
+        expectedVersion,
+      });
+      throw new ConflictException(STALE_THEME_MESSAGE);
+    }
+    return tx.agentTheme.findUniqueOrThrow({ where: { agentId } });
   }
 
   /** Does this caller hold the privacy-notice permission? */

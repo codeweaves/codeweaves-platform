@@ -285,6 +285,29 @@ describe("AnalyticsService", () => {
       mockPrismaService.agent.findMany.mockResolvedValue([{ id: agentId1 }]);
     });
 
+    it("reports no trend (null), never +100%, when the previous period is empty", async () => {
+      mockSummaryQueryRaws({
+        currentSessions: {
+          total_conversations: BigInt(144),
+          total_users: BigInt(90),
+          returning_users: BigInt(9),
+        },
+        currentMessages: {
+          user_count: BigInt(200),
+          assistant_count: BigInt(190),
+        },
+        currentResponseTime: { avg_ms: 3300, p50: 3000, p95: 6000, p99: 9000 },
+      });
+
+      const { kpis } = await service.getSummary(baseQuery, adminUser);
+
+      expect(kpis.totalConversations.trend).toBeNull();
+      expect(kpis.totalUsers.trend).toBeNull();
+      expect(kpis.totalMessagesExchanged.trend).toBeNull();
+      expect(kpis.avgResponseTimeMs.trend).toBeNull();
+      expect(kpis.userRetentionRate.trend).toBeNull();
+    });
+
     it("should return all KPIs with correct shape", async () => {
       mockSummaryQueryRaws({
         currentSessions: {
@@ -962,7 +985,7 @@ describe("AnalyticsService", () => {
       expect(result.avgSttLatencyMs).toBe(0);
       expect(result.avgTtsLatencyMs).toBe(0);
       expect(result.voiceErrorCount).toBe(0);
-      expect(result.trend.voiceMessagesTrend).toBe(0);
+      expect(result.trend.voiceMessagesTrend).toBeNull();
     });
 
     it("should return zeros when no voice messages exist", async () => {
@@ -1379,11 +1402,21 @@ describe("AnalyticsService", () => {
       expect(res.totalLeadsTrend).toBe(25); // (30-24)/24
     });
 
+    it("reports no trend when the previous period had no leads", async () => {
+      mockPrismaService.agent.findMany.mockResolvedValue([{ id: agentId1 }]);
+      mockPrismaService.$queryRaw
+        .mockResolvedValueOnce([{ total: BigInt(40) }]) // current
+        .mockResolvedValueOnce([{ total: BigInt(0) }]); // previous
+      const res = await service.getLeadsCaptured(baseQuery, clientUser);
+      expect(res.totalLeads).toBe(40);
+      expect(res.totalLeadsTrend).toBeNull();
+    });
+
     it("returns zero and skips SQL when the user has no agents", async () => {
       mockPrismaService.agent.findMany.mockResolvedValue([]);
       const res = await service.getLeadsCaptured(baseQuery, clientUser);
       expect(res.totalLeads).toBe(0);
-      expect(res.totalLeadsTrend).toBe(0);
+      expect(res.totalLeadsTrend).toBeNull();
       expect(mockPrismaService.$queryRaw).not.toHaveBeenCalled();
     });
   });

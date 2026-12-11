@@ -17,6 +17,10 @@ import {
 } from "../services/voice-client";
 import { getSessionId, updateSession } from "../services/session-manager";
 import { CONSENT_REQUIRED, applyConsentRequired } from "../services/consent";
+import {
+  AGENT_UNAVAILABLE,
+  AGENT_UNAVAILABLE_MESSAGE,
+} from "../services/api-errors";
 import { trackReply } from "../state/chat-store";
 
 export type VoiceState = "idle" | "listening" | "processing" | "playing";
@@ -63,6 +67,7 @@ const ERROR_MESSAGES: { [key: string]: string | undefined } = {
     "We couldn't make that out. Please try again from a quieter spot.",
   RATE_LIMITED: "Too many voice requests. Please wait.",
   CONSENT_REQUIRED: "Please accept the privacy notice to start the chat.",
+  [AGENT_UNAVAILABLE]: AGENT_UNAVAILABLE_MESSAGE,
 };
 
 const WARNING_ERROR_CODES = new Set([

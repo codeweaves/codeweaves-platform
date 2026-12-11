@@ -214,7 +214,10 @@ export class ChatService {
       },
     });
     if (!agent) {
-      throw new NotFoundException("Agent not found or inactive");
+      throw new NotFoundException({
+        message: "Agent not found or inactive",
+        code: "AGENT_UNAVAILABLE",
+      });
     }
     return agent;
   }

@@ -181,10 +181,12 @@ export class AnalyticsService {
   }
 
   /**
-   * Calculate trend as percentage change between current and previous values.
+   * Percentage change between current and previous values. `null` when the
+   * previous period is 0: there is no base to compare with, and reporting
+   * +100% read as "doubled".
    */
-  private calcTrend(current: number, previous: number): number {
-    if (previous === 0) return current > 0 ? 100 : 0;
+  private calcTrend(current: number, previous: number): number | null {
+    if (previous === 0) return null;
     return Math.round(((current - previous) / previous) * 10000) / 100;
   }
 
@@ -628,15 +630,15 @@ export class AnalyticsService {
     const empty = {
       period: { start: startUtc.toISOString(), end: endUtc.toISOString() },
       totalHandovers: 0,
-      totalHandoversTrend: 0,
+      totalHandoversTrend: null as number | null,
       totalConversations: 0,
       handoverRate: 0,
-      handoverRateTrend: 0,
+      handoverRateTrend: null as number | null,
       takenOver: 0,
-      takenOverTrend: 0,
+      takenOverTrend: null as number | null,
       takenOverRate: 0,
       resolvedByHuman: 0,
-      resolvedByHumanTrend: 0,
+      resolvedByHumanTrend: null as number | null,
       autoResolved: 0,
       abandoned: 0,
       sweptAfterTakeover: 0,
@@ -728,7 +730,7 @@ export class AnalyticsService {
       this.resolveRange(query);
     const period = { start: startUtc.toISOString(), end: endUtc.toISOString() };
     if (agentIds.length === 0)
-      return { period, totalLeads: 0, totalLeadsTrend: 0 };
+      return { period, totalLeads: 0, totalLeadsTrend: null };
 
     const sf = this.getSourceFilter(query.source, query.sources);
     const [cur, prev] = await Promise.all([
@@ -1019,19 +1021,19 @@ export class AnalyticsService {
     let orderByClause: ReturnType<typeof Prisma.sql>;
     switch (sortColSql) {
       case "agent_name":
-        orderByClause = Prisma.sql`ORDER BY agent_name ${dir} NULLS LAST`;
+        orderByClause = Prisma.sql`ORDER BY agent_name ${dir} NULLS LAST, agent_id`;
         break;
       case "messages":
-        orderByClause = Prisma.sql`ORDER BY messages ${dir} NULLS LAST`;
+        orderByClause = Prisma.sql`ORDER BY messages ${dir} NULLS LAST, agent_id`;
         break;
       case "avg_response_time_ms":
-        orderByClause = Prisma.sql`ORDER BY avg_response_time_ms ${dir} NULLS LAST`;
+        orderByClause = Prisma.sql`ORDER BY avg_response_time_ms ${dir} NULLS LAST, agent_id`;
         break;
       case "queries_raised":
-        orderByClause = Prisma.sql`ORDER BY queries_raised ${dir} NULLS LAST`;
+        orderByClause = Prisma.sql`ORDER BY queries_raised ${dir} NULLS LAST, agent_id`;
         break;
       default: // conversations
-        orderByClause = Prisma.sql`ORDER BY conversations ${dir} NULLS LAST`;
+        orderByClause = Prisma.sql`ORDER BY conversations ${dir} NULLS LAST, agent_id`;
         break;
     }
 
@@ -1289,7 +1291,7 @@ export class AnalyticsService {
         avgSttLatencyMs: 0,
         avgTtsLatencyMs: 0,
         voiceErrorCount: 0,
-        trend: { voiceMessagesTrend: 0 },
+        trend: { voiceMessagesTrend: null },
       };
     }
 

@@ -1,15 +1,46 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { useSignUp, useClerk, useAuth } from '@clerk/nextjs';
-import { useSearchParams } from 'next/navigation';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Loader2 } from 'lucide-react';
-import Link from 'next/link';
-import { clerkErrorMessage, isInvitationTicketError } from '@/lib/clerk-errors';
-import { AuthShell, AuthNotice } from '@/components/features/auth/auth-shell';
+import { useState, useEffect } from "react";
+import { useSignUp, useClerk, useAuth } from "@clerk/nextjs";
+import { useSearchParams } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Loader2 } from "lucide-react";
+import Link from "next/link";
+import { clerkErrorMessage, isInvitationTicketError } from "@/lib/clerk-errors";
+import { AuthShell, AuthNotice } from "@/components/features/auth/auth-shell";
+import { apiUrl } from "@/config/api";
+
+type DeadInvitationReason = "cancelled" | "expired" | "accepted" | "not_found";
+
+type InvitationCheck =
+  { valid: true } | { valid: false; reason: DeadInvitationReason };
+
+const NEW_INVITATION_HINT = "Ask your administrator for a new one.";
+
+const DEAD_INVITATION_MESSAGES: Record<
+  DeadInvitationReason,
+  { title: string; detail: string }
+> = {
+  cancelled: {
+    title: "This invitation was cancelled",
+    detail: NEW_INVITATION_HINT,
+  },
+  expired: {
+    title: "This invitation has expired",
+    detail: NEW_INVITATION_HINT,
+  },
+  accepted: {
+    title: "This invitation was already used",
+    detail: "Sign in with the password you set.",
+  },
+  // Cancelling or resending removes the old link's record, so both land here.
+  not_found: {
+    title: "This invitation is no longer valid",
+    detail: `It may have been cancelled or replaced by a newer one. ${NEW_INVITATION_HINT}`,
+  },
+};
 
 /**
  * Invitation sign-up on Clerk Core 3 hooks (`useSignUp`). Users arrive from the
@@ -22,10 +53,16 @@ export default function SignUpPage() {
   const { signOut } = useClerk();
   const { isLoaded, isSignedIn } = useAuth();
   const searchParams = useSearchParams();
-  const ticket = searchParams.get('__clerk_ticket');
+  const ticket = searchParams.get("__clerk_ticket");
+  // Our own invitation token, added to the Clerk redirect URL. Links sent
+  // before it existed have none and go straight to the form.
+  const invitationToken = searchParams.get("invitation");
+  const [linkState, setLinkState] = useState<
+    "checking" | "valid" | DeadInvitationReason
+  >(invitationToken ? "checking" : "valid");
 
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [linkExpired, setLinkExpired] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -41,6 +78,26 @@ export default function SignUpPage() {
       });
     }
   }, [isLoaded, isSignedIn, ticket, signOut]);
+
+  // Refuse a dead link before the person types a password.
+  useEffect(() => {
+    if (!invitationToken) return;
+    const controller = new AbortController();
+    fetch(apiUrl(`/invitations/check/${encodeURIComponent(invitationToken)}`), {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(res)))
+      .then((check: InvitationCheck) =>
+        setLinkState(check.valid ? "valid" : check.reason),
+      )
+      .catch((err: unknown) => {
+        // If the check itself fails, Clerk still refuses a dead ticket on submit.
+        if ((err as { name?: string })?.name !== "AbortError") {
+          setLinkState("valid");
+        }
+      });
+    return () => controller.abort();
+  }, [invitationToken]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +115,7 @@ export default function SignUpPage() {
       // password, and a separate signUp.password() doesn't attach to a ticket
       // sign-up — both leave status 'missing_requirements'.)
       const { error: ticketError } = await signUp.create({
-        strategy: 'ticket',
+        strategy: "ticket",
         ticket,
         password,
       });
@@ -74,10 +131,10 @@ export default function SignUpPage() {
         return;
       }
 
-      if (signUp.status === 'complete') {
+      if (signUp.status === "complete") {
         // Account created — send them to sign in fresh with their new password
         // (don't drop them straight into the dashboard).
-        await signOut({ redirectUrl: '/sign-in?welcome=1' });
+        await signOut({ redirectUrl: "/sign-in?welcome=1" });
       } else {
         const su = signUp as unknown as {
           missingFields?: string[];
@@ -85,16 +142,16 @@ export default function SignUpPage() {
         };
         const detail = [
           su.missingFields?.length
-            ? `missing: ${su.missingFields.join(', ')}`
-            : '',
+            ? `missing: ${su.missingFields.join(", ")}`
+            : "",
           su.unverifiedFields?.length
-            ? `unverified: ${su.unverifiedFields.join(', ')}`
-            : '',
+            ? `unverified: ${su.unverifiedFields.join(", ")}`
+            : "",
         ]
           .filter(Boolean)
-          .join('; ');
+          .join("; ");
         setError(
-          `Could not complete sign-up (${signUp.status}${detail ? `: ${detail}` : ''}).`,
+          `Could not complete sign-up (${signUp.status}${detail ? `: ${detail}` : ""}).`,
         );
         setSubmitting(false);
       }
@@ -103,6 +160,42 @@ export default function SignUpPage() {
       setSubmitting(false);
     }
   };
+
+  if (linkState === "checking") {
+    return (
+      <AuthShell>
+        <div className="flex flex-col items-center justify-center gap-3 py-10 text-center text-muted-foreground">
+          <Loader2 className="size-6 animate-spin" />
+          <p className="text-sm">Checking your invitation…</p>
+        </div>
+      </AuthShell>
+    );
+  }
+
+  if (linkState !== "valid") {
+    return (
+      <AuthShell>
+        <div className="space-y-1.5">
+          <h2 className="text-2xl font-semibold tracking-tight">
+            {DEAD_INVITATION_MESSAGES[linkState].title}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {DEAD_INVITATION_MESSAGES[linkState].detail}
+          </p>
+        </div>
+        {linkState === "accepted" && (
+          <p className="mt-8 text-sm">
+            <Link
+              href="/sign-in"
+              className="font-medium text-sidebar-primary underline-offset-4 hover:underline"
+            >
+              Sign in
+            </Link>
+          </p>
+        )}
+      </AuthShell>
+    );
+  }
 
   if (!ticket) {
     return (

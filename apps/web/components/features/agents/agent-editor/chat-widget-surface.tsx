@@ -425,7 +425,7 @@ export function ChatWidgetSurface({
                   className="cw-header-title font-semibold leading-tight"
                   style={{ fontSize: "1.07em" }}
                 >
-                  {formData.headerTitle}
+                  {formData.headerTitle || formData.name}
                 </h4>
                 {formData.headerSubtitle && (
                   <p
