@@ -268,7 +268,7 @@ export class AnalyticsService {
     >`
       SELECT
         COUNT(*) FILTER (WHERE cm.role = 'USER') as user_count,
-        COUNT(*) FILTER (WHERE cm.role = 'ASSISTANT') as assistant_count
+        COUNT(*) FILTER (WHERE cm.role IN ('ASSISTANT', 'HUMAN_AGENT')) as assistant_count
       FROM chat_messages cm
       WHERE cm."agentId" = ANY(${agentIds}::text[])
         AND cm."createdAt" >= ${startUtc}
@@ -973,6 +973,7 @@ export class AnalyticsService {
       WHERE cm."agentId" = ANY(${agentIds}::text[])
         AND cm."createdAt" >= ${startUtc}
         AND cm."createdAt" < ${endUtc}
+        AND cm.role <> 'SYSTEM'
         ${sf.message}
       GROUP BY day, hour
       ORDER BY day, hour
@@ -1072,7 +1073,7 @@ export class AnalyticsService {
         ),
         msgs AS (
           SELECT cm."agentId" AS agent_id,
-            COUNT(*) AS messages,
+            COUNT(*) FILTER (WHERE cm.role <> 'SYSTEM') AS messages,
             COUNT(*) FILTER (WHERE cm.role = 'USER') AS queries_raised
           FROM chat_messages cm
           WHERE cm."agentId" = ANY(${agentIds}::text[])

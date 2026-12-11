@@ -430,7 +430,10 @@ describe("ConversationsService", () => {
 
       expect(mockPrisma.chatMessage.groupBy).toHaveBeenCalledWith({
         by: ["chatSessionId"],
-        where: { chatSessionId: { in: ["s1", "s2"] } },
+        where: {
+          chatSessionId: { in: ["s1", "s2"] },
+          role: { not: "SYSTEM" },
+        },
         _count: { _all: true },
       });
       expect(result.data.map((r) => r.messageCount)).toEqual([3, 8]);

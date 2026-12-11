@@ -405,9 +405,14 @@ export class PublicChatController {
         this.handoverService.detectKeyword(dto.chatInput);
       const inRequested =
         session.handoverState === "REQUESTED" || justRequested;
-      if (justRequested) {
-        void this.handoverService.raiseRequested(handoverCtx, "USER_REQUESTED");
-      }
+      // Settles (never rejects) once this turn's transcript rows before the
+      // reply are written: the visitor's message, then "Visitor asked for a
+      // human" when this turn raised the handover.
+      const transcriptReady = justRequested
+        ? this.handoverService.raiseRequested(handoverCtx, "USER_REQUESTED", {
+            transcriptLineAfter: userMessageSaved,
+          })
+        : userMessageSaved;
       clientHandoverState = inRequested ? "REQUESTED" : "NONE";
 
       // On bot-handled turns (takeover on, not already escalated) hand the
@@ -627,7 +632,7 @@ export class PublicChatController {
         // (the response is already closed at this point). If the write fails,
         // the trace + pino logs still have the response so analytics isn't
         // blind. Written after the visitor's message, so it sorts after it.
-        void userMessageSaved
+        void transcriptReady
           .then(() =>
             this.chatService.saveAssistantMessage(
               session,
