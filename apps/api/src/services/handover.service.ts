@@ -194,10 +194,15 @@ export class HandoverService {
    * Raise the flag (NONE → REQUESTED). Idempotent + race-safe via a guarded
    * updateMany: only the first caller flips it and writes the system line.
    * Best-effort realtime; never throws into the chat path.
+   *
+   * The state flips at once, because the widget reads it right after the
+   * turn. `transcriptLineAfter` holds back only the transcript line, so it
+   * sorts after the visitor message that asked for a human.
    */
   async raiseRequested(
     ctx: HandoverCtx,
     reason: HandoverReason,
+    { transcriptLineAfter }: { transcriptLineAfter?: Promise<unknown> } = {},
   ): Promise<void> {
     try {
       const res = await this.prisma.chatSession.updateMany({
@@ -238,6 +243,7 @@ export class HandoverService {
           : reason === "FRUSTRATION"
             ? "Frustration detected, escalated to a human"
             : "Visitor asked for a human";
+      await transcriptLineAfter;
       await this.insertSystemMessage(
         { id: ctx.sessionDbId, agentId: ctx.agentId, source: ctx.source },
         text,
