@@ -85,8 +85,10 @@ The editor config route loads the knowledge base only when the caller holds `Age
 
 ## Lead capture: the business's own contact details
 
-**Rule.** A captured Phone or Email value is dropped when it is written in the agent's system prompt or knowledge base and the visitor never wrote it. The extraction prompt already forbids taking the business's details; this is the check in code behind it (`isBusinessContact` in `apps/api/src/services/data-extraction.service.ts`).
+**Rule.** Before the extractor reads a conversation, every email address and every phone-like number (7 digits or more, in any script) is replaced by `[removed]` in the bot's and a human teammate's messages (`withoutContactDetails` in `apps/api/src/services/data-extraction.service.ts`). The visitor's messages are passed as written. So a phone or email can only come from the visitor's own message.
 
-**Why not compare with the bot's replies.** The bot and human teammates read a visitor's details back to them ("So 98765 43210?"). A rule based on replies dropped real visitor values written in another form: Devanagari digits, spoken numbers, `+91` against a leading `0`, an email spelled in words. The prompt and knowledge base never hold a visitor's value, so they are a safe source.
+**Why the business's messages are still read.** They hold the questions. "Pune" after "Which city are you in?" and "yes" after "Do you want a demo?" need the question to be understood.
 
-**Limits.** A value a visitor really gave is never dropped unless it equals the business's own detail and the visitor did not write it. A number a human teammate types during a handover is not covered by this check. No format or length rule is applied: values are saved as the visitor gave them. The drop is logged as `DATA_FIELD_VALUE_REJECTED` with the field key and never the value.
+**Why nothing is dropped after extraction.** An earlier design dropped a captured value found in the bot's replies. The bot reads a visitor's details back ("So 98765 43210?"), so that rule lost real leads written in another form. Removing the details from the input has no such failure: the visitor's own message always still holds the value.
+
+**Limits.** Names and cities in the business's messages are not removed; for those the extraction prompt's rule (take values only from the visitor) is the control. Dates, amounts under 7 digits, prices and pin codes are kept, so a question that contains them still reads correctly. No format or length rule is applied to what the visitor gave.

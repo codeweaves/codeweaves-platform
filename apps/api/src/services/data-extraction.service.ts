@@ -287,8 +287,6 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
           select: {
             organizationId: true,
             capturePageUrl: true,
-            systemPrompt: true,
-            knowledge: { select: { content: true } },
             dataFields: {
               orderBy: { order: "asc" },
               select: { key: true, label: true, type: true, description: true },
@@ -354,27 +352,7 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     for (const [key, value] of Object.entries(rawValues)) {
       const plain =
         typeof value === "string" ? piiCtx.detokenize(value) : value;
-      const type = typeByKey.get(key);
-      if (
-        (type === "EMAIL" || type === "PHONE") &&
-        isBusinessContact(
-          [session.agent.systemPrompt, session.agent.knowledge?.content],
-          session.messages,
-          value,
-        )
-      ) {
-        this.logger.warn(
-          `Dropped field "${key}" for session ${chatSessionId}: the business's own contact detail`,
-        );
-        this.internalLog.logCompleted("DATA_FIELD_VALUE_REJECTED", {
-          agentId: session.agentId,
-          sessionId: chatSessionId,
-          organizationId: session.agent.organizationId,
-          metadata: { field: key, type, reason: "business_contact" },
-        });
-        continue;
-      }
-      if (type === "NAME") {
+      if (typeByKey.get(key) === "NAME") {
         const name = typeof plain === "string" ? personName(plain) : null;
         if (name === null) {
           // Visitors type HTML, encoded strings or symbols as a "name" (VAPT,
@@ -460,19 +438,23 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     messages: Array<{ role: string; content: string }>,
   ): string {
     // Full conversation, labelled by speaker. Assistant turns are kept as
-    // CONTEXT so the model can interpret short user replies — but the extraction
-    // prompt forbids capturing values from them, and to read intent (only the
-    // user's OWN data, e.g. "my email is…", never the business's "your email
-    // is…?"). A detail may appear in the first message, so keep the whole thing;
-    // only an extreme outlier exceeds the cap (then keep the most recent).
+    // CONTEXT so the model can interpret short user replies ("Pune" after
+    // "Which city?"). A detail may appear in the first message, so keep the
+    // whole thing; only an extreme outlier exceeds the cap (then keep the most
+    // recent).
     const joined = messages
       // SYSTEM rows are event markers ("Visitor asked for a human", "X took
       // over") — never real conversation, so keep them out of the LLM context.
       .filter((m) => m.role !== "SYSTEM")
       // Only the visitor (USER) is the data subject. The bot AND any human
       // teammate who took the chat over (HUMAN_AGENT) are the business's side,
-      // so both collapse to [ASSISTANT] — used as context, never as a source.
-      .map((m) => `[${m.role === "USER" ? "USER" : "ASSISTANT"}]: ${m.content}`)
+      // so both collapse to [ASSISTANT], with their phone numbers and emails
+      // taken out: the model cannot return a contact detail it never saw.
+      .map((m) =>
+        m.role === "USER"
+          ? `[USER]: ${m.content}`
+          : `[ASSISTANT]: ${withoutContactDetails(m.content)}`,
+      )
       .join("\n");
     if (joined.length <= DataExtractionService.TRANSCRIPT_CHAR_CAP) {
       return joined;
@@ -565,48 +547,37 @@ function valueMatcher(value: unknown): Array<(content: string) => boolean> {
   return [(content) => pattern.test(content)];
 }
 
+/** What stands in for a phone number or email taken out of a message. */
+const REMOVED_CONTACT = "[removed]";
+
+const EMAIL_ADDRESS =
+  /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+
+/** Digits in any script, with the separators people type inside a number. */
+const PHONE_LIKE = /\+?\p{Nd}(?:[\s\-().]*\p{Nd})*/gu;
+
+/** Shortest phone number: a local office line. Shorter runs are amounts, years or codes. */
+const MIN_PHONE_DIGITS = 7;
+
+/** 12-12-2026, 2026.12.12: a date, not a phone number. */
+const DATE_LIKE = /^\p{Nd}{1,4}[-.]\p{Nd}{1,2}[-.]\p{Nd}{1,4}$/u;
+
 /**
- * True when a captured phone or email is the business's own: it is written in
- * the agent's prompt or knowledge base, and the visitor never wrote it. The
- * bot's replies are not a source, because the bot also reads a visitor's
- * details back to them. Every doubt keeps the value.
+ * A message from the business's side with every email address and every
+ * phone-like number replaced. Used on the bot's and a human teammate's
+ * messages before the extractor reads them, so the business's own contact
+ * details, or a visitor's detail the bot read back, can only come from the
+ * visitor's own message.
  */
-export function isBusinessContact(
-  businessTexts: ReadonlyArray<string | null | undefined>,
-  messages: ReadonlyArray<{ role: string; content: string }>,
-  value: unknown,
-): boolean {
-  const text = typeof value === "string" ? value.trim().toLowerCase() : "";
-  const holds = contactMatcher(text);
-  if (!holds) return false;
-  return (
-    businessTexts.some((t) => !!t && holds(t.toLowerCase())) &&
-    !messages.some((m) => m.role === "USER" && holds(m.content.toLowerCase()))
-  );
-}
-
-/** Shortest digit run that can stand for a phone number. */
-const MIN_PHONE_DIGITS = 5;
-
-/** A phone's digits without India's country code or trunk zero. */
-function nationalDigits(digits: string): string {
-  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
-  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
-  return digits;
-}
-
-/** How to find one phone or email in a lower-cased text. Null for neither. */
-function contactMatcher(text: string): ((content: string) => boolean) | null {
-  const digits = text.replace(/\D/g, "");
-  if (NUMBER_LIKE.test(text) && digits.length >= MIN_PHONE_DIGITS) {
-    const wanted = nationalDigits(digits);
-    return (content) =>
-      (content.match(DIGIT_RUN) ?? []).some(
-        (run) => nationalDigits(run.replace(/\D/g, "")) === wanted,
-      );
-  }
-  if (text.indexOf("@") <= 0) return null;
-  return (content) => content.includes(text);
+export function withoutContactDetails(content: string): string {
+  return content
+    .replace(EMAIL_ADDRESS, REMOVED_CONTACT)
+    .replace(PHONE_LIKE, (run) =>
+      (run.match(/\p{Nd}/gu) ?? []).length >= MIN_PHONE_DIGITS &&
+      !DATE_LIKE.test(run.trim())
+        ? REMOVED_CONTACT
+        : run,
+    );
 }
 
 /** Map a stored DataFieldType to the JSON primitive the extractor emits. */
