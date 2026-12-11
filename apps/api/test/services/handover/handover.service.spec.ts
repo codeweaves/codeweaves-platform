@@ -12,6 +12,7 @@ import { PrismaService } from "../../../src/services/prisma.service";
 import { RealtimeService } from "../../../src/services/realtime.service";
 import { WhatsappOutboundService } from "../../../src/modules/whatsapp/whatsapp-outbound.service";
 import { PiiDetectionService } from "../../../src/modules/pii/pii-detection.service";
+import { DataExtractionService } from "../../../src/services/data-extraction.service";
 import { PiiTokenizerService } from "../../../src/modules/pii/pii-tokenizer.service";
 import { InternalEventLogger } from "../../../src/common/events/internal.logger";
 import { TracerService } from "../../../src/common/tracer/tracer.service";
@@ -64,6 +65,7 @@ describe("HandoverService", () => {
   const mockNotifications = { emit: jest.fn().mockResolvedValue(undefined) };
 
   // Passes content through; the redaction itself is covered in the tokenizer spec.
+  const mockDataExtraction = { scheduleExtraction: jest.fn() };
   const mockPiiTokenizer = {
     redactForStorage: jest.fn(
       async (_org: string, _sid: string, content: string) => content,
@@ -171,6 +173,7 @@ describe("HandoverService", () => {
         { provide: NotificationService, useValue: mockNotifications },
         PiiDetectionService,
         { provide: PiiTokenizerService, useValue: mockPiiTokenizer },
+        { provide: DataExtractionService, useValue: mockDataExtraction },
       ],
     }).compile();
 
@@ -234,6 +237,24 @@ describe("HandoverService", () => {
   });
 
   describe("onVisitorMessageWhilePaused", () => {
+    it("does not schedule lead extraction when the message was not stored", async () => {
+      mockPrisma.chatMessage.create.mockRejectedValueOnce(new Error("db down"));
+
+      await service.onVisitorMessageWhilePaused(ctx, "my number is 9876543210");
+
+      expect(mockDataExtraction.scheduleExtraction).not.toHaveBeenCalled();
+    });
+
+    it("schedules lead extraction, because no bot reply follows to do it", async () => {
+      mockPrisma.chatSession.update.mockResolvedValue({});
+
+      await service.onVisitorMessageWhilePaused(ctx, "my number is 9876543210");
+
+      expect(mockDataExtraction.scheduleExtraction).toHaveBeenCalledWith(
+        "sess-db",
+      );
+    });
+
     it("stores the visitor message with its page URL (ADR-0020)", async () => {
       mockPrisma.chatSession.update.mockResolvedValue({});
 

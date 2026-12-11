@@ -106,6 +106,16 @@ describe("DataExtractionService", () => {
       ).toBeGreaterThanOrEqual(before);
     });
 
+    it("waits 90 seconds after the message by default", async () => {
+      mockPrisma.chatSession.update.mockResolvedValue({});
+      const before = Date.now();
+      await service.scheduleExtraction(sessionId);
+
+      const dueAt = mockPrisma.chatSession.update.mock.calls[0][0].data
+        .extractionDueAt as Date;
+      expect(dueAt.getTime()).toBeGreaterThanOrEqual(before + 90_000);
+    });
+
     it("swallows DB errors (must never break the reply)", async () => {
       mockPrisma.chatSession.update.mockRejectedValue(new Error("db down"));
       await expect(
@@ -308,6 +318,197 @@ describe("DataExtractionService", () => {
         const fields = mockAi.extractFields.mock.calls[0][1];
         expect(fields[0].description).toMatch(/person's own name/);
         expect(fields[1].description).toBeNull();
+      });
+    });
+
+    describe("the business's own contact details are not the visitor's", () => {
+      const contactFields = [
+        { key: "email", label: "Email", type: "EMAIL", description: null },
+        { key: "phone", label: "Phone", type: "PHONE", description: null },
+        { key: "city", label: "City", type: "STRING", description: null },
+      ];
+      const chat = (
+        messages: Array<{ role: string; content: string }>,
+        agent: Record<string, unknown> = {},
+      ) =>
+        baseSession({
+          agent: {
+            organizationId: "org-1",
+            dataFields: contactFields,
+            systemPrompt:
+              "You are the assistant of Acme. Office: 022-2345 6789.",
+            knowledge: { content: "Write to Support@Acme.com for help." },
+            ...agent,
+          },
+          messages,
+        });
+      const stored = () =>
+        mockPrisma.collectedData.upsert.mock.calls[0][0].create.data;
+      const extract = async (
+        messages: Array<{ role: string; content: string }>,
+        values: Record<string, unknown>,
+        agent?: Record<string, unknown>,
+      ) => {
+        mockPrisma.chatSession.findUnique.mockResolvedValue(
+          chat(messages, agent),
+        );
+        mockAi.extractFields.mockResolvedValue(values);
+        return service.extractForSession(sessionId);
+      };
+
+      beforeEach(() => {
+        mockPrisma.collectedData.upsert.mockResolvedValue({});
+      });
+
+      it("drops the email in the knowledge base and the phone in the prompt", async () => {
+        const outcome = await extract(
+          [
+            { role: "USER", content: "I am in Pune, how do I reach you?" },
+            {
+              role: "ASSISTANT",
+              content: "Write to support@acme.com or call 022-2345 6789.",
+            },
+          ],
+          {
+            email: "support@acme.com",
+            phone: "+91 22 2345 6789",
+            city: "Pune",
+          },
+        );
+
+        expect(outcome).toBe("captured");
+        expect(stored()).toEqual({ city: "Pune" });
+      });
+
+      it("stores nothing when the business's detail was the only value", async () => {
+        const outcome = await extract(
+          [{ role: "USER", content: "how do I reach you?" }],
+          { email: "support@acme.com" },
+        );
+
+        expect(outcome).toBe("empty");
+        expect(mockPrisma.collectedData.upsert).not.toHaveBeenCalled();
+      });
+
+      it("keeps the business's detail when the visitor wrote it as their own", async () => {
+        await extract(
+          [{ role: "USER", content: "I work there, I am SUPPORT@acme.com" }],
+          { email: "support@acme.com" },
+        );
+
+        expect(stored()).toEqual({ email: "support@acme.com" });
+      });
+
+      it.each([
+        [
+          "typed in capitals and with spaces",
+          "Rahul@Gmail.com and 98765 43210",
+          "So rahul@gmail.com and +91 9876543210, right?",
+          { email: "rahul@gmail.com", phone: "+919876543210" },
+        ],
+        [
+          "a 7-digit office number",
+          "office line 2345678",
+          "Thanks, 2345678 it is.",
+          { phone: "2345678" },
+        ],
+        [
+          "an email spelled out in words",
+          "rahul one two three at gmail dot com",
+          "Got it: rahul123@gmail.com",
+          { email: "rahul123@gmail.com" },
+        ],
+        [
+          "a number in Devanagari digits",
+          "मेरा नंबर ९८७६५४३२१० है",
+          "आपका नंबर 9876543210 है?",
+          { phone: "9876543210" },
+        ],
+        [
+          "a number in spoken words",
+          "nine eight seven six five four three two one zero",
+          "98765 43210?",
+          { phone: "9876543210" },
+        ],
+        [
+          "a +91 number the bot repeats with a leading zero",
+          "+91 98765 43210",
+          "098765 43210, noted.",
+          { phone: "09876543210" },
+        ],
+        [
+          "an email the bot corrected and the visitor confirmed",
+          "rahul@gmial.com",
+          "Did you mean rahul@gmail.com?",
+          { email: "rahul@gmail.com" },
+        ],
+      ])(
+        "keeps the visitor's own detail: %s",
+        async (_case, visitorSaid, botSaid, values) => {
+          await extract(
+            [
+              { role: "USER", content: visitorSaid },
+              { role: "ASSISTANT", content: botSaid },
+            ],
+            values,
+          );
+
+          expect(stored()).toEqual(values);
+        },
+      );
+
+      it("keeps a number a human teammate wrote, which may be a read-back", async () => {
+        await extract(
+          [
+            { role: "USER", content: "call me on my usual number" },
+            { role: "HUMAN_AGENT", content: "Is it still 98200 12345?" },
+          ],
+          { phone: "9820012345" },
+        );
+
+        expect(stored()).toEqual({ phone: "9820012345" });
+      });
+
+      it("keeps everything when the agent has no prompt and no knowledge base", async () => {
+        await extract(
+          [{ role: "USER", content: "reach me" }],
+          { email: "support@acme.com" },
+          { systemPrompt: null, knowledge: null },
+        );
+
+        expect(stored()).toEqual({ email: "support@acme.com" });
+      });
+
+      it("never applies to other field types", async () => {
+        await extract([{ role: "USER", content: "yes that one" }], {
+          city: "Acme",
+        });
+
+        expect(stored()).toEqual({ city: "Acme" });
+      });
+
+      it("records the drop with the field key, never the value", async () => {
+        const internalLog = (
+          service as unknown as { internalLog: InternalEventLogger }
+        ).internalLog;
+
+        await extract([{ role: "USER", content: "how do I reach you?" }], {
+          email: "support@acme.com",
+        });
+
+        expect(internalLog.logCompleted).toHaveBeenCalledWith(
+          "DATA_FIELD_VALUE_REJECTED",
+          expect.objectContaining({
+            metadata: {
+              field: "email",
+              type: "EMAIL",
+              reason: "business_contact",
+            },
+          }),
+        );
+        expect(
+          JSON.stringify(jest.mocked(internalLog.logCompleted).mock.calls),
+        ).not.toContain("acme");
       });
     });
 

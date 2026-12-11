@@ -27,7 +27,8 @@ type ExtractionOutcome = "captured" | "empty" | "retry";
  *
  * Scheduling is Postgres-only — NO Redis/queue:
  *   - `scheduleExtraction()` stamps `ChatSession.extractionDueAt = now + debounce`
- *     after each user-facing turn (each new turn pushes it forward = debounce).
+ *     after each bot reply, and after each visitor message a human teammate
+ *     is handling (each new turn pushes it forward = debounce).
  *   - A built-in timer (this service) calls `runDuePass()` every `pollMs`,
  *     processing every conversation whose due time has passed, then clearing
  *     the marker. The app runs this itself — nothing external to hit.
@@ -53,7 +54,7 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
    */
   private static readonly CLAIM_LEASE_MS = 5 * 60_000;
   private static readonly TRANSCRIPT_CHAR_CAP = 24000;
-  private static readonly DEFAULT_DEBOUNCE_MS = 60_000;
+  private static readonly DEFAULT_DEBOUNCE_MS = 90_000;
   private static readonly DEFAULT_POLL_MS = 30_000;
 
   private readonly debounceMs: number;
@@ -141,7 +142,8 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
   /**
    * Mark a conversation as due for extraction `debounceMs` from now. Called
    * fire-and-forget after each user-facing reply (only when the agent has
-   * fields). Re-stamping on the next turn pushes the window forward — the
+   * fields), and after each visitor message during a handover, where no bot
+   * reply follows. Re-stamping on the next turn pushes the window forward — the
    * debounce. Fully fail-soft: a failure here must never affect the reply.
    */
   async scheduleExtraction(chatSessionId: string): Promise<void> {
@@ -285,6 +287,8 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
           select: {
             organizationId: true,
             capturePageUrl: true,
+            systemPrompt: true,
+            knowledge: { select: { content: true } },
             dataFields: {
               orderBy: { order: "asc" },
               select: { key: true, label: true, type: true, description: true },
@@ -350,7 +354,27 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     for (const [key, value] of Object.entries(rawValues)) {
       const plain =
         typeof value === "string" ? piiCtx.detokenize(value) : value;
-      if (typeByKey.get(key) === "NAME") {
+      const type = typeByKey.get(key);
+      if (
+        (type === "EMAIL" || type === "PHONE") &&
+        isBusinessContact(
+          [session.agent.systemPrompt, session.agent.knowledge?.content],
+          session.messages,
+          value,
+        )
+      ) {
+        this.logger.warn(
+          `Dropped field "${key}" for session ${chatSessionId}: the business's own contact detail`,
+        );
+        this.internalLog.logCompleted("DATA_FIELD_VALUE_REJECTED", {
+          agentId: session.agentId,
+          sessionId: chatSessionId,
+          organizationId: session.agent.organizationId,
+          metadata: { field: key, type, reason: "business_contact" },
+        });
+        continue;
+      }
+      if (type === "NAME") {
         const name = typeof plain === "string" ? personName(plain) : null;
         if (name === null) {
           // Visitors type HTML, encoded strings or symbols as a "name" (VAPT,
@@ -539,6 +563,50 @@ function valueMatcher(value: unknown): Array<(content: string) => boolean> {
     "iu",
   );
   return [(content) => pattern.test(content)];
+}
+
+/**
+ * True when a captured phone or email is the business's own: it is written in
+ * the agent's prompt or knowledge base, and the visitor never wrote it. The
+ * bot's replies are not a source, because the bot also reads a visitor's
+ * details back to them. Every doubt keeps the value.
+ */
+export function isBusinessContact(
+  businessTexts: ReadonlyArray<string | null | undefined>,
+  messages: ReadonlyArray<{ role: string; content: string }>,
+  value: unknown,
+): boolean {
+  const text = typeof value === "string" ? value.trim().toLowerCase() : "";
+  const holds = contactMatcher(text);
+  if (!holds) return false;
+  return (
+    businessTexts.some((t) => !!t && holds(t.toLowerCase())) &&
+    !messages.some((m) => m.role === "USER" && holds(m.content.toLowerCase()))
+  );
+}
+
+/** Shortest digit run that can stand for a phone number. */
+const MIN_PHONE_DIGITS = 5;
+
+/** A phone's digits without India's country code or trunk zero. */
+function nationalDigits(digits: string): string {
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+  return digits;
+}
+
+/** How to find one phone or email in a lower-cased text. Null for neither. */
+function contactMatcher(text: string): ((content: string) => boolean) | null {
+  const digits = text.replace(/\D/g, "");
+  if (NUMBER_LIKE.test(text) && digits.length >= MIN_PHONE_DIGITS) {
+    const wanted = nationalDigits(digits);
+    return (content) =>
+      (content.match(DIGIT_RUN) ?? []).some(
+        (run) => nationalDigits(run.replace(/\D/g, "")) === wanted,
+      );
+  }
+  if (text.indexOf("@") <= 0) return null;
+  return (content) => content.includes(text);
 }
 
 /** Map a stored DataFieldType to the JSON primitive the extractor emits. */
