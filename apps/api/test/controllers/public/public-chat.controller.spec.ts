@@ -459,6 +459,42 @@ describe("PublicChatController", () => {
       expect(mockChatService.saveAssistantMessage).toHaveBeenCalledTimes(1);
     });
 
+    it("raises the handover at once and saves the reply only after it, so the widget sees the state and the transcript keeps its order", async () => {
+      setupStreamingMocks();
+      mockPrisma.agent.findUniqueOrThrow.mockResolvedValue({
+        ...mockFullAgent,
+        humanTakeoverEnabled: true,
+      });
+      mockHandoverService.detectKeyword.mockReturnValueOnce(true);
+      let finishUserSave!: () => void;
+      const userSave = new Promise((resolve) => {
+        finishUserSave = () => resolve({ id: "user-msg-id" });
+      });
+      mockChatService.saveUserMessage.mockReturnValue(userSave);
+      let finishRaise!: () => void;
+      mockHandoverService.raiseRequested.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishRaise = resolve;
+        }),
+      );
+
+      await controller.stream(dto, createMockRequest(), createMockResponse());
+      await new Promise((r) => setImmediate(r));
+      expect(mockHandoverService.raiseRequested).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionDbId: "session-db-id" }),
+        "USER_REQUESTED",
+        { transcriptLineAfter: expect.any(Promise) },
+      );
+
+      finishUserSave();
+      await new Promise((r) => setImmediate(r));
+      expect(mockChatService.saveAssistantMessage).not.toHaveBeenCalled();
+
+      finishRaise();
+      await new Promise((r) => setImmediate(r));
+      expect(mockChatService.saveAssistantMessage).toHaveBeenCalledTimes(1);
+    });
+
     it("still saves the reply when saving the visitor's message fails", async () => {
       setupStreamingMocks();
       mockChatService.saveUserMessage.mockRejectedValue(new Error("db down"));
