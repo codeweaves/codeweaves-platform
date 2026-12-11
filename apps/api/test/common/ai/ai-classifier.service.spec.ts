@@ -457,4 +457,25 @@ describe("AiClassifierService", () => {
       expect(systemMsg.content).not.toContain("Hinglish");
     });
   });
+
+  describe("extractFields", () => {
+    it("sends the start of a long conversation, where a detail was given first", async () => {
+      const service = await makeService("sk-test");
+      mockJsonResponse({ phone: "9876543210" });
+      const transcript =
+        "[USER]: my number is 9876543210\n" +
+        "[ASSISTANT]: " +
+        "a long answer. ".repeat(1400);
+
+      await service.extractFields(transcript, [
+        { key: "phone", label: "Phone", jsonType: "string" },
+      ]);
+
+      const init = jest.mocked(global.fetch).mock.calls[0]?.[1];
+      const body = JSON.parse((init as RequestInit).body as string);
+      const sent = body.messages[1].content as string;
+      expect(transcript.length).toBeGreaterThan(20_000);
+      expect(sent).toContain("[USER]: my number is 9876543210");
+    });
+  });
 });
