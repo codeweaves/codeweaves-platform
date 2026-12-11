@@ -278,6 +278,10 @@ describe("maskSessionInUrl", () => {
       "/api/klivo/v1/invitations/check/b442f8cc…",
     ],
     [
+      `/api/klivo/v1/invitations/open/${id}`,
+      "/api/klivo/v1/invitations/open/b442f8cc…",
+    ],
+    [
       `/api/klivo/v1/invitations/validate/${id}`,
       "/api/klivo/v1/invitations/validate/b442f8cc…",
     ],

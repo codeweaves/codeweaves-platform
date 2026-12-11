@@ -1,4 +1,6 @@
 import {
+  HttpStatus,
+  Redirect,
   Controller,
   Get,
   Post,
@@ -78,6 +80,24 @@ export class InvitationsController {
   })
   async check(@Param("token") token: string) {
     return this.invitationsService.check(token);
+  }
+
+  @Get("open/:token")
+  @Public()
+  @RateLimit(DEFAULT_PUBLIC_RATE_LIMIT)
+  @Redirect()
+  @ApiOperation({ summary: "Forward the email's short link to sign-up" })
+  @ApiParam({ name: "token", description: "Invitation token" })
+  @ApiResponse({
+    status: 302,
+    description:
+      "To the Clerk sign-up link while the invitation is live, otherwise to the sign-up page",
+  })
+  async open(@Param("token") token: string) {
+    return {
+      url: await this.invitationsService.open(token),
+      statusCode: HttpStatus.FOUND,
+    };
   }
 
   @Get()
