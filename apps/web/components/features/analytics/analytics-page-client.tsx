@@ -10,11 +10,6 @@ import { useAgents, type Agent } from "@/hooks/use-agents";
 import { useOrganizations, type Organization } from "@/hooks/use-organizations";
 import {
   useAnalyticsSummary,
-  useAgentAnalytics,
-  useVoiceSummary,
-  useVoiceLatency,
-  useLanguageDistribution,
-  useHandoverAnalytics,
   type AnalyticsParams,
 } from "@/hooks/use-analytics";
 import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
@@ -194,38 +189,6 @@ export function AnalyticsPageClient() {
   // live inside their tab components and only run while that tab is mounted.
   const summaryQuery = useAnalyticsSummary(analyticsParams, pollingOptions);
 
-  // 8-11: Agent metrics for export (high limit). Deferred until the export menu
-  // is first opened so we don't fire a 100-row query on every page load /
-  // filter change for the (common) case where the user never exports.
-  const [exportRequested, setExportRequested] = useState(false);
-  const exportAgentsQuery = useAgentAnalytics(
-    {
-      ...analyticsParams,
-      limit: 100,
-      sortBy: "conversations",
-      sortOrder: "desc",
-    },
-    { enabled: exportRequested },
-  );
-  // Voice data for the export — also lazy-loaded on first export-menu open so a
-  // text-only org never pays for these queries. Shares query keys with the
-  // Voice tab, so React Query dedupes if that tab was already visited.
-  const exportVoiceSummaryQuery = useVoiceSummary(analyticsParams, {
-    enabled: exportRequested,
-  });
-  const exportVoiceLatencyQuery = useVoiceLatency(analyticsParams, {
-    enabled: exportRequested,
-  });
-  const exportVoiceLanguagesQuery = useLanguageDistribution(analyticsParams, {
-    enabled: exportRequested,
-  });
-  const exportHandoverQuery = useHandoverAnalytics(analyticsParams, {
-    enabled: exportRequested,
-  });
-  const handleExportOpenChange = useCallback((open: boolean) => {
-    if (open) setExportRequested(true);
-  }, []);
-
   // Agent list for filter dropdown (Task 3.3)
   const { data: agentsData } = useAgents({ limit: 100 });
   const agents: Agent[] = agentsData?.data ?? [];
@@ -366,16 +329,9 @@ export function AnalyticsPageClient() {
             <div className="ml-auto">
               <AnalyticsExportButton
                 summaryData={summaryQuery.data}
-                agentData={exportAgentsQuery.data?.data ?? []}
-                voiceSummary={exportVoiceSummaryQuery.data}
-                voiceLatency={exportVoiceLatencyQuery.data}
-                voiceLanguages={exportVoiceLanguagesQuery.data}
-                handover={exportHandoverQuery.data}
-                startDate={analyticsParams.startDate}
-                endDate={analyticsParams.endDate}
+                params={analyticsParams}
                 orgName={profile?.organization?.name ?? "all"}
                 disabled={showEmptyState}
-                onOpenChange={handleExportOpenChange}
               />
             </div>
           )}

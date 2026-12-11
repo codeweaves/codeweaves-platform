@@ -218,11 +218,12 @@ describe("AgentDataFieldsService", () => {
   describe("getCollectedDataView()", () => {
     beforeEach(() => {
       mockPrisma.agent.findFirst.mockResolvedValue({ id: agentId });
-      // distinct keys present in stored data: two current fields (defined in
-      // NON-alphabetical order) + one orphaned key — so the assertion proves
-      // the alphabetical-by-label sort, not just insertion order.
+      // distinct keys present in stored data: two current fields (configured in
+      // NON-alphabetical order) + two orphaned keys returned out of order, so
+      // the assertion proves configured order first, then sorted orphans.
       mockPrisma.$queryRaw.mockResolvedValue([
         { key: "zname" },
+        { key: "z_orphan" },
         { key: "aname" },
         { key: "mid_field" },
       ]);
@@ -241,7 +242,7 @@ describe("AgentDataFieldsService", () => {
       mockPrisma.collectedData.count.mockResolvedValue(1);
     });
 
-    it("orders columns alphabetically by label (case-insensitive); orphaned keys use the raw key as label", async () => {
+    it("orders columns by configured field order, then orphaned keys sorted under their raw key", async () => {
       const result = await service.getCollectedDataView(
         agentId,
         adminUser,
@@ -249,10 +250,14 @@ describe("AgentDataFieldsService", () => {
         20,
       );
 
+      expect(mockPrisma.agentDataField.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: { order: "asc" } }),
+      );
       expect(result.columns).toEqual([
-        { key: "aname", label: "Apple" }, // current field → friendly label
+        { key: "zname", label: "Zebra" }, // configured first
+        { key: "aname", label: "Apple" }, // configured second
         { key: "mid_field", label: "mid_field" }, // orphaned → raw key
-        { key: "zname", label: "Zebra" }, // current field, sorted after the rest
+        { key: "z_orphan", label: "z_orphan" },
       ]);
       expect(result.total).toBe(1);
       expect(result.rows).toHaveLength(1);
@@ -434,7 +439,7 @@ describe("AgentDataFieldsService", () => {
       );
     });
 
-    it("emits a BOM, label header and one row per record, columns alphabetical", async () => {
+    it("emits a BOM, label header and one row per record, columns in configured field order", async () => {
       mockPrisma.collectedData.findMany
         .mockResolvedValueOnce([
           {
@@ -454,8 +459,8 @@ describe("AgentDataFieldsService", () => {
 
       expect(csv.startsWith("﻿")).toBe(true);
       const lines = csv.replace("﻿", "").trim().split("\r\n");
-      expect(lines[0]).toBe("Email,Full Name,Captured At (UTC)");
-      expect(lines[1]).toBe("a@b.com,Ada,2026-08-01 10:00:00");
+      expect(lines[0]).toBe("Full Name,Email,Captured At (UTC)");
+      expect(lines[1]).toBe("Ada,a@b.com,2026-08-01 10:00:00");
     });
 
     it("adds a Page URL column before the timestamp when the switch is on (ADR-0020)", async () => {
@@ -491,11 +496,11 @@ describe("AgentDataFieldsService", () => {
         .trim()
         .split("\r\n");
 
-      expect(lines[0]).toBe("Email,Full Name,Page URL,Captured At (UTC)");
+      expect(lines[0]).toBe("Full Name,Email,Page URL,Captured At (UTC)");
       expect(lines[1]).toBe(
-        "a@b.com,Ada,https://shop.com/pricing?utm_source=fb,2026-08-01 10:00:00",
+        "Ada,a@b.com,https://shop.com/pricing?utm_source=fb,2026-08-01 10:00:00",
       );
-      expect(lines[2]).toBe("c@d.com,Bo,,2026-08-01 11:00:00");
+      expect(lines[2]).toBe("Bo,c@d.com,,2026-08-01 11:00:00");
     });
 
     it("keeps the Page URL column after the switch is off when any row has a page", async () => {
@@ -514,7 +519,7 @@ describe("AgentDataFieldsService", () => {
       );
       const header = (await collect(stream)).replace("﻿", "").split("\r\n")[0];
 
-      expect(header).toBe("Email,Full Name,Page URL,Captured At (UTC)");
+      expect(header).toBe("Full Name,Email,Page URL,Captured At (UTC)");
       expect(mockPrisma.collectedData.findFirst).toHaveBeenCalledWith({
         where: { agentId, pageUrl: { not: null } },
         select: { id: true },
@@ -546,8 +551,8 @@ describe("AgentDataFieldsService", () => {
         .trim()
         .split("\r\n");
 
-      expect(lines[0]).toBe("Email,Full Name,Captured At (Asia/Kolkata)");
-      expect(lines[1]).toBe("a@b.com,,2026-08-02 01:00:00");
+      expect(lines[0]).toBe("Full Name,Email,Captured At (Asia/Kolkata)");
+      expect(lines[1]).toBe(",a@b.com,2026-08-02 01:00:00");
     });
 
     it("falls back to UTC when the client sends an unusable time zone", async () => {
@@ -573,8 +578,8 @@ describe("AgentDataFieldsService", () => {
         .trim()
         .split("\r\n");
 
-      expect(lines[0]).toBe("Email,Full Name,Captured At (UTC)");
-      expect(lines[1]).toBe("a@b.com,,2026-08-01 19:30:00");
+      expect(lines[0]).toBe("Full Name,Email,Captured At (UTC)");
+      expect(lines[1]).toBe(",a@b.com,2026-08-01 19:30:00");
     });
 
     it("exports every row: no page or limit is ever applied", async () => {
@@ -703,7 +708,7 @@ describe("AgentDataFieldsService", () => {
             truncated: false,
             sortOrder: "desc",
             timeZone: "UTC",
-            columnKeys: ["email", "name"],
+            columnKeys: ["name", "email"],
             userId: "u1",
           },
         },

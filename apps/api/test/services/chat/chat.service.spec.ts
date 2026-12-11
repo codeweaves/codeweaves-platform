@@ -796,6 +796,17 @@ describe("ChatService", () => {
         expect(mockDirectChatService.send).not.toHaveBeenCalled();
       });
 
+      it("carries the AGENT_UNAVAILABLE code so the widget can tell the visitor", async () => {
+        mockPrismaService.agent.findFirst.mockResolvedValue(null);
+
+        const error = await service.sendMessage(baseDto).catch((e) => e);
+
+        expect(error).toBeInstanceOf(NotFoundException);
+        expect(error.getResponse()).toMatchObject({
+          code: "AGENT_UNAVAILABLE",
+        });
+      });
+
       it("should verify agent is ACTIVE and not deleted", async () => {
         await service.sendMessage(baseDto);
 

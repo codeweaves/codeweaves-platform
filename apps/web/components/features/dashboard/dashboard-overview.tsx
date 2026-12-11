@@ -756,13 +756,21 @@ export function DashboardOverview() {
                       </div>
                     )}
                     <div className="mt-1.5 flex items-center gap-1.5">
-                      <TrendText
-                        value={kpi?.trend ?? undefined}
-                        positiveIsGood={k.positiveIsGood}
-                      />
-                      <span className="text-xs text-muted-foreground">
-                        vs previous {rangeDays}d
-                      </span>
+                      {!loading && kpi?.trend === null ? (
+                        <span className="text-xs text-muted-foreground">
+                          0 in previous {rangeDays}d
+                        </span>
+                      ) : (
+                        <>
+                          <TrendText
+                            value={kpi?.trend ?? undefined}
+                            positiveIsGood={k.positiveIsGood}
+                          />
+                          <span className="text-xs text-muted-foreground">
+                            vs previous {rangeDays}d
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

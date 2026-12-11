@@ -1,4 +1,4 @@
-'use client';
+"use client";
 
 import {
   Users,
@@ -9,11 +9,15 @@ import {
   UserCheck,
   CircleHelp,
   type LucideIcon,
-} from 'lucide-react';
-import type { ReactNode } from 'react';
-import { KpiCard } from './kpi-card';
-import { formatNumber, formatPercentage, formatDuration } from '@/lib/format-utils';
-import type { AnalyticsSummaryResponse } from '@/hooks/use-analytics';
+} from "lucide-react";
+import type { ReactNode } from "react";
+import { KpiCard } from "./kpi-card";
+import {
+  formatNumber,
+  formatPercentage,
+  formatDuration,
+} from "@/lib/format-utils";
+import type { AnalyticsSummaryResponse } from "@/hooks/use-analytics";
 
 interface KpiSummaryCardsProps {
   data?: AnalyticsSummaryResponse;
@@ -23,7 +27,7 @@ interface KpiSummaryCardsProps {
 interface KpiCardDef {
   title: string;
   value: string;
-  trend?: number;
+  trend?: number | null;
   trendInverted?: boolean;
   icon: LucideIcon;
   /** Tooltip body — only the non-obvious cards have one. */
@@ -41,64 +45,70 @@ export function KpiSummaryCards({ data, isLoading }: KpiSummaryCardsProps) {
   // "how it is worked out" → a short note. <strong> marks the bits worth scanning.
   const cards: KpiCardDef[] = [
     {
-      title: 'Total Users',
-      value: kpis ? formatNumber(kpis.totalUsers.value) : '-',
+      title: "Total Users",
+      value: kpis ? formatNumber(kpis.totalUsers.value) : "-",
       trend: kpis?.totalUsers.trend,
       icon: Users,
     },
     {
-      title: 'Total Conversations',
-      value: kpis ? formatNumber(kpis.totalConversations.value) : '-',
+      title: "Total Conversations",
+      value: kpis ? formatNumber(kpis.totalConversations.value) : "-",
       trend: kpis?.totalConversations.trend,
       icon: MessageSquare,
     },
     {
-      title: 'Total Messages',
-      value: kpis ? formatNumber(kpis.totalMessagesExchanged.value) : '-',
+      title: "Total Messages",
+      value: kpis ? formatNumber(kpis.totalMessagesExchanged.value) : "-",
       trend: kpis?.totalMessagesExchanged.trend,
       icon: MessagesSquare,
     },
     {
-      title: 'Time to First Token',
+      title: "Time to First Token",
       value: kpis
         ? kpis.avgTimeToFirstTokenMs.value != null
           ? formatDuration(kpis.avgTimeToFirstTokenMs.value)
-          : '-'
-        : '-',
-      trend: kpis?.avgTimeToFirstTokenMs.trend ?? undefined,
+          : "-"
+        : "-",
+      // No current TTFT means nothing to compare, not "no earlier data".
+      trend:
+        kpis?.avgTimeToFirstTokenMs.value != null
+          ? kpis.avgTimeToFirstTokenMs.trend
+          : undefined,
       trendInverted: true,
       icon: Zap,
       info: (
         <>
           <p>
-            How quickly the bot <strong>starts replying</strong>, the moment the{' '}
+            How quickly the bot <strong>starts replying</strong>, the moment the{" "}
             <strong>first words appear</strong> on screen.
           </p>
           <p>
             <strong>Lower feels faster</strong> to the visitor, even if the full
             answer takes a little longer.
           </p>
-          <p>A few unusually slow replies are left out so one does not skew it.</p>
+          <p>
+            A few unusually slow replies are left out so one does not skew it.
+          </p>
         </>
       ),
     },
     {
-      title: 'Avg Response Time',
-      value: kpis ? formatDuration(kpis.avgResponseTimeMs.value) : '-',
+      title: "Avg Response Time",
+      value: kpis ? formatDuration(kpis.avgResponseTimeMs.value) : "-",
       trend: kpis?.avgResponseTimeMs.trend,
       trendInverted: true,
       icon: Clock,
     },
     {
-      title: 'User Retention',
-      value: kpis ? formatPercentage(kpis.userRetentionRate.value) : '-',
+      title: "User Retention",
+      value: kpis ? formatPercentage(kpis.userRetentionRate.value) : "-",
       trend: kpis?.userRetentionRate.trend,
       icon: UserCheck,
       info: (
         <>
           <p>
-            Of the people who chatted in this range, how many had{' '}
-            <strong>also chatted before</strong> it started, i.e. visitors{' '}
+            Of the people who chatted in this range, how many had{" "}
+            <strong>also chatted before</strong> it started, i.e. visitors{" "}
             <strong>coming back</strong>.
           </p>
           <p className="font-semibold">Formula</p>
@@ -114,15 +124,15 @@ export function KpiSummaryCards({ data, isLoading }: KpiSummaryCardsProps) {
       ),
     },
     {
-      title: 'Fallback Rate',
-      value: kpis ? formatPercentage(kpis.couldntAnswerRate.value) : '-',
+      title: "Fallback Rate",
+      value: kpis ? formatPercentage(kpis.couldntAnswerRate.value) : "-",
       trend: kpis?.couldntAnswerRate.trend,
       trendInverted: true,
       icon: CircleHelp,
       info: (
         <>
           <p>
-            How often the bot <strong>fell back on one of your phrases</strong>{' '}
+            How often the bot <strong>fell back on one of your phrases</strong>{" "}
             instead of answering a question.
           </p>
           <p className="font-semibold">Formula</p>

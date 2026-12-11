@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import { useAgentEditor } from "../agent-editor-context";
+import { BUBBLE_TEXT_MAX } from "../field-limits";
 import { FormSection } from "../form-section";
 import { ColorPicker } from "../color-picker";
 import { TabGroup } from "../tab-group";
@@ -28,8 +30,17 @@ const appearanceTabs = [
 ];
 
 export function AppearanceSettings() {
-  const { agent, themeData, updateThemeData } = useAgentEditor();
-  const [activeTab, setActiveTab] = useState("icon");
+  const { agent, themeData, updateThemeData, fieldErrors, clearFieldError } =
+    useAgentEditor();
+  const bubbleError = fieldErrors["bubble.text"];
+  const [activeTab, setActiveTab] = useState(bubbleError ? "bubble" : "icon");
+
+  // A save attempt that finds a bubble error must show the Bubble Prompt tab.
+  const [seenErrors, setSeenErrors] = useState(fieldErrors);
+  if (seenErrors !== fieldErrors) {
+    setSeenErrors(fieldErrors);
+    if (bubbleError) setActiveTab("bubble");
+  }
 
   const renderIconSettings = () => (
     <div className="space-y-6">
@@ -94,20 +105,43 @@ export function AppearanceSettings() {
 
   const renderBubbleSettings = () => (
     <div className="space-y-6">
-      <div className="grid grid-cols-3 gap-4 items-center">
+      <div className="grid grid-cols-3 gap-4 items-start">
         <Label
           htmlFor="bubbleText"
-          className="text-sm font-medium text-foreground"
+          className="pt-2 text-sm font-medium text-foreground"
         >
           Bubble Text
         </Label>
-        <Input
-          id="bubbleText"
-          value={themeData.bubble.text}
-          onChange={(e) => updateThemeData("bubble.text", e.target.value)}
-          placeholder="Need help?"
-          className="col-span-2 rounded-md focus:ring-2 focus:ring-ring"
-        />
+        <div className="col-span-2 space-y-1">
+          <Input
+            id="bubbleText"
+            value={themeData.bubble.text}
+            onChange={(e) => {
+              clearFieldError("bubble.text");
+              updateThemeData("bubble.text", e.target.value);
+            }}
+            placeholder="Need help?"
+            aria-invalid={bubbleError ? true : undefined}
+            aria-describedby={bubbleError ? "bubbleText-error" : undefined}
+            className={cn(
+              "rounded-md focus:ring-2 focus:ring-ring",
+              bubbleError &&
+                "border-destructive focus-visible:ring-destructive/30",
+            )}
+          />
+          <div className="flex items-center justify-between gap-2">
+            {bubbleError ? (
+              <p id="bubbleText-error" className="text-xs text-destructive">
+                {bubbleError}
+              </p>
+            ) : (
+              <span />
+            )}
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {themeData.bubble.text.length}/{BUBBLE_TEXT_MAX}
+            </p>
+          </div>
+        </div>
       </div>
 
       <ColorPicker

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
@@ -28,7 +29,10 @@ describe("AgentThemesService", () => {
     },
     agentTheme: {
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
       upsert: jest.fn(),
+      updateMany: jest.fn(),
+      createMany: jest.fn(),
     },
     $transaction: jest.fn(),
     $queryRaw: jest.fn().mockResolvedValue([]),
@@ -1014,6 +1018,162 @@ describe("AgentThemesService", () => {
         service.updateTheme(agentId, withLogo(newLogo), adminUser),
       ).rejects.toThrow(NotFoundException);
       expect(mockFiles.removeFilesDroppedFromTheme).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("expectedVersion (stale editor copies)", () => {
+    type StoredTheme = { agentId: string; config: unknown; version: number };
+    let stored: StoredTheme | null;
+
+    // One in-memory row that answers each call the way Postgres would, so a
+    // conditional write only lands when its version filter really matches.
+    beforeEach(() => {
+      stored = { agentId, config: defaultWidgetTheme, version: 3 };
+      mockPrismaService.agent.findFirst.mockResolvedValue(mockAgent);
+      mockPrismaService.agentTheme.findUnique.mockImplementation(async () =>
+        stored ? { ...stored } : null,
+      );
+      mockPrismaService.agentTheme.findUniqueOrThrow.mockImplementation(
+        async () => {
+          if (!stored) throw new Error("No AgentTheme found");
+          return { ...stored };
+        },
+      );
+      mockPrismaService.agentTheme.updateMany.mockImplementation(
+        async ({
+          where,
+          data,
+        }: {
+          where: { agentId: string; version: number };
+          data: { config: unknown; version: { increment: number } };
+        }) => {
+          if (
+            !stored ||
+            stored.agentId !== where.agentId ||
+            stored.version !== where.version
+          ) {
+            return { count: 0 };
+          }
+          stored = {
+            ...stored,
+            config: data.config,
+            version: stored.version + data.version.increment,
+          };
+          return { count: 1 };
+        },
+      );
+      mockPrismaService.agentTheme.createMany.mockImplementation(
+        async ({ data }: { data: StoredTheme }) => {
+          if (stored) return { count: 0 };
+          stored = { ...data };
+          return { count: 1 };
+        },
+      );
+      mockPrismaService.agentTheme.upsert.mockImplementation(
+        async ({
+          create,
+          update,
+        }: {
+          create: StoredTheme;
+          update: { config: unknown };
+        }) => {
+          stored = stored
+            ? { ...stored, config: update.config, version: stored.version + 1 }
+            : { ...create };
+          return { ...stored };
+        },
+      );
+    });
+
+    const storedTitle = () =>
+      (stored?.config as WidgetTheme | undefined)?.header.title;
+    const storedVersion = () => stored?.version;
+
+    it("saves and increments when the version matches", async () => {
+      const result = await service.updateTheme(
+        agentId,
+        customTheme,
+        adminUser,
+        3,
+      );
+
+      expect(result.version).toBe(4);
+      expect(stored?.version).toBe(4);
+      expect(storedTitle()).toBe("Custom Title");
+    });
+
+    it("refuses a stale version with 409 and stores nothing", async () => {
+      await expect(
+        service.updateTheme(agentId, customTheme, adminUser, 2),
+      ).rejects.toThrow(
+        new ConflictException(
+          "Someone else changed this agent. Reload to see their changes.",
+        ),
+      );
+
+      expect(stored?.version).toBe(3);
+      expect(storedTitle()).toBe(defaultWidgetTheme.header.title);
+      expect(mockAgentLogger.logThemeUpdated).not.toHaveBeenCalled();
+      expect(mockFiles.removeFilesDroppedFromTheme).not.toHaveBeenCalled();
+    });
+
+    it("saves as before when no version is sent", async () => {
+      const result = await service.updateTheme(agentId, customTheme, adminUser);
+
+      expect(result.version).toBe(4);
+      expect(storedTitle()).toBe("Custom Title");
+      expect(mockPrismaService.agentTheme.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("lets only the first of two saves from the same loaded version through", async () => {
+      await service.updateTheme(agentId, customTheme, adminUser, 3);
+      const otherTab: WidgetTheme = {
+        ...defaultWidgetTheme,
+        icon: { ...defaultWidgetTheme.icon, position: "left" },
+      };
+
+      await expect(
+        service.updateTheme(agentId, otherTab, adminUser, 3),
+      ).rejects.toThrow(ConflictException);
+      expect(stored?.version).toBe(4);
+      expect(storedTitle()).toBe("Custom Title");
+    });
+
+    it("treats a missing theme as version 0", async () => {
+      stored = null;
+
+      const first = await service.updateTheme(
+        agentId,
+        customTheme,
+        adminUser,
+        0,
+      );
+      expect(first.version).toBe(1);
+
+      await expect(
+        service.updateTheme(agentId, customTheme, adminUser, 0),
+      ).rejects.toThrow(ConflictException);
+      expect(storedVersion()).toBe(1);
+    });
+
+    it("guards the field-by-field save and the reset too", async () => {
+      await expect(
+        service.patchTheme(agentId, { header: { title: "T" } }, adminUser, 2),
+      ).rejects.toThrow(ConflictException);
+      await expect(service.resetTheme(agentId, adminUser, 2)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(stored?.version).toBe(3);
+
+      const patched = await service.patchTheme(
+        agentId,
+        { header: { title: "T" } },
+        adminUser,
+        3,
+      );
+      expect(patched.version).toBe(4);
+      const reset = await service.resetTheme(agentId, adminUser, 4);
+      expect(reset.version).toBe(5);
     });
   });
 

@@ -1,97 +1,81 @@
-'use client';
+"use client";
 
-import { useCallback } from 'react';
-import { Download } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { useCallback, useState } from "react";
+import { Download } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { useApiClient } from '@/lib/api-client';
+} from "@/components/ui/dropdown-menu";
+import { useApiClient } from "@/lib/api-client";
+import { exportToCsv, exportToJson } from "@/lib/export-utils";
 import {
-  exportToCsv,
-  exportToJson,
-  type AnalyticsExportData,
-} from '@/lib/export-utils';
-import type {
-  AnalyticsSummaryResponse,
-  AgentAnalyticsRow,
-  VoiceSummaryResponse,
-  VoiceLatencyResponse,
-  LanguageDistributionResponse,
-  HandoverAnalyticsResponse,
-} from '@/hooks/use-analytics';
+  useFetchAnalyticsExport,
+  type AnalyticsParams,
+  type AnalyticsSummaryResponse,
+} from "@/hooks/use-analytics";
 
 interface AnalyticsExportButtonProps {
   summaryData: AnalyticsSummaryResponse | undefined;
-  agentData: AgentAnalyticsRow[];
-  voiceSummary?: VoiceSummaryResponse;
-  voiceLatency?: VoiceLatencyResponse;
-  voiceLanguages?: LanguageDistributionResponse;
-  handover?: HandoverAnalyticsResponse;
-  startDate: string;
-  endDate: string;
+  /** The page's current filters; the export covers exactly these. */
+  params: AnalyticsParams;
   orgName: string;
   disabled?: boolean;
-  /** Fired when the menu opens — lets the parent lazily fetch export-only data. */
-  onOpenChange?: (open: boolean) => void;
 }
 
 export function AnalyticsExportButton({
   summaryData,
-  agentData,
-  voiceSummary,
-  voiceLatency,
-  voiceLanguages,
-  handover,
-  startDate,
-  endDate,
+  params,
   orgName,
   disabled,
-  onOpenChange,
 }: AnalyticsExportButtonProps) {
   const api = useApiClient();
+  const fetchExportSections = useFetchAnalyticsExport();
+  const [exporting, setExporting] = useState(false);
 
   const handleExport = useCallback(
-    async (format: 'csv' | 'json') => {
+    async (format: "csv" | "json") => {
       if (!summaryData) return;
 
-      const safeOrgName = orgName.replace(/[^a-zA-Z0-9-_]/g, '_');
+      const { startDate, endDate } = params;
+      const safeOrgName = orgName.replace(/[^a-zA-Z0-9-_]/g, "_");
       const filename = `analytics-${safeOrgName}-${startDate}-${endDate}.${format}`;
 
-      const data: AnalyticsExportData = {
-        summary: summaryData,
-        agents: agentData,
-        voiceSummary,
-        voiceLatency,
-        voiceLanguages,
-        handover,
-      };
-
-      if (format === 'csv') {
-        exportToCsv(data, filename);
-      } else {
-        exportToJson(data, filename);
+      setExporting(true);
+      try {
+        const sections = await fetchExportSections(params);
+        const data = { summary: summaryData, ...sections };
+        if (format === "csv") {
+          exportToCsv(data, filename);
+        } else {
+          exportToJson(data, filename);
+        }
+      } catch {
+        toast.error("Failed to export analytics. Please try again.");
+        return;
+      } finally {
+        setExporting(false);
       }
 
       // Log export to audit trail (non-blocking)
       api
-        .post('/analytics/export-log', {
+        .post("/analytics/export-log", {
           format,
           startDate,
           endDate,
         })
         .catch(() => {});
     },
-    [summaryData, agentData, voiceSummary, voiceLatency, voiceLanguages, handover, startDate, endDate, orgName, api],
+    [summaryData, params, orgName, fetchExportSections, api],
   );
 
-  const isDisabled = disabled || !summaryData;
+  const isDisabled = disabled || !summaryData || exporting;
 
   return (
-    <DropdownMenu onOpenChange={onOpenChange}>
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" size="sm" disabled={isDisabled}>
           <Download className="size-4" />
@@ -99,10 +83,10 @@ export function AnalyticsExportButton({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => handleExport('csv')}>
+        <DropdownMenuItem onClick={() => handleExport("csv")}>
           Export CSV
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => handleExport('json')}>
+        <DropdownMenuItem onClick={() => handleExport("json")}>
           Export JSON
         </DropdownMenuItem>
       </DropdownMenuContent>

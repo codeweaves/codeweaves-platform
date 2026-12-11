@@ -68,3 +68,16 @@ The editor config route loads the knowledge base only when the caller holds `Age
 ## Token counting of user documents
 
 **Rule.** Text a user supplies is never passed whole to the tokenizer. `js-tiktoken` takes quadratic time on one long run with no whitespace, or of only whitespace: 30,000 such characters block the Node event loop for over two minutes, which fails the health check and restarts the API. `TokenCounterService.countDocumentTokens` cuts any run longer than 64 characters into pieces before encoding and gives the event loop a turn every 15 ms. The count is an upper estimate on such runs and matches the plain count within 1% on ordinary text. Knowledge base saves and file extraction use it; the chat path does not call the tokenizer.
+
+## Invitation tokens
+
+**Rule.** An invitation's `token` and `reissueToken` are bearer secrets. They leave the API only inside the invitation email.
+
+- `toInvitationView` in `invitations.service.ts` removes both from every response (create, list, read, resend, cancel) and from every audit row.
+- Resending an invitation issues a new token, so an older email stops working.
+- `GET /invitations/check/:token` is public and rate limited. It returns only whether the link is live, and if not, why. It never returns the email, organization or roles.
+- `maskSessionInUrl` cuts the token to its first 8 characters in access logs, error logs and Sentry for the `check` and `validate` routes.
+
+## CSV export and phone numbers
+
+**Rule.** A cell that starts with `=`, `+`, `-`, `@`, tab or CR gets a leading single quote, so a spreadsheet shows it as text. The one exception is a plain phone number: `+` followed only by digits and spaces. It cannot call a function or reference a cell. A number with hyphens or parentheses keeps the quote, because a spreadsheet would compute it.

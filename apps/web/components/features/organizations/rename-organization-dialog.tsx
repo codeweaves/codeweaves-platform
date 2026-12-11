@@ -1,8 +1,8 @@
-'use client';
+"use client";
 
-import { useState, useEffect } from 'react';
-import { Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { useState, useEffect } from "react";
+import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -10,13 +10,15 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   useUpdateOrganization,
   type Organization,
-} from '@/hooks/use-organizations';
+} from "@/hooks/use-organizations";
+import { ApiError } from "@/lib/api-client";
+import { ORG_NAME_MAX, ORG_NAME_MIN } from "./organization-name-limits";
 
 interface RenameOrganizationDialogProps {
   open: boolean;
@@ -52,8 +54,14 @@ export function RenameOrganizationDialog({
 
   const trimmed = name.trim();
   const isUnchanged = trimmed === currentName.trim();
-  const isInvalid = trimmed.length === 0 || trimmed.length > 100;
+  const isInvalid =
+    trimmed.length < ORG_NAME_MIN || trimmed.length > ORG_NAME_MAX;
   const isSubmitting = updateMutation.isPending;
+  const shownError =
+    errorMessage ??
+    (trimmed.length > 0 && trimmed.length < ORG_NAME_MIN
+      ? `Name must be at least ${ORG_NAME_MIN} characters`
+      : null);
 
   const handleRename = async () => {
     if (isInvalid || isUnchanged || isSubmitting) return;
@@ -66,17 +74,26 @@ export function RenameOrganizationDialog({
       onRenamed?.(result);
       onOpenChange(false);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to rename organization');
+      // A 409 carries "An organization with this name already exists."
+      setErrorMessage(
+        err instanceof ApiError
+          ? (err.fieldErrors[0]?.message ?? err.message)
+          : "Failed to rename organization",
+      );
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => !isSubmitting && onOpenChange(next)}
+    >
       <DialogContent className="sm:max-w-md">
         <DialogHeader className="space-y-2">
           <DialogTitle>Rename organization</DialogTitle>
           <DialogDescription>
-            Update the display name for this organization. The slug stays the same.
+            Update the display name for this organization. The slug stays the
+            same.
           </DialogDescription>
         </DialogHeader>
 
@@ -86,16 +103,40 @@ export function RenameOrganizationDialog({
             <Input
               id="rename-org-name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setErrorMessage(null);
+              }}
               placeholder="Acme Corp"
               autoFocus
               disabled={isSubmitting}
-              maxLength={100}
+              maxLength={ORG_NAME_MAX}
+              aria-invalid={shownError ? true : undefined}
+              aria-describedby={
+                shownError
+                  ? "rename-org-name-error rename-org-name-count"
+                  : "rename-org-name-count"
+              }
             />
+            <div className="flex items-start justify-between gap-2">
+              {shownError ? (
+                <p
+                  id="rename-org-name-error"
+                  className="text-sm text-destructive"
+                >
+                  {shownError}
+                </p>
+              ) : (
+                <span />
+              )}
+              <p
+                id="rename-org-name-count"
+                className="shrink-0 text-xs text-muted-foreground tabular-nums"
+              >
+                {name.length}/{ORG_NAME_MAX}
+              </p>
+            </div>
           </div>
-          {errorMessage && (
-            <p className="text-sm text-destructive">{errorMessage}</p>
-          )}
         </div>
 
         <DialogFooter className="gap-2 pt-2">
@@ -117,7 +158,7 @@ export function RenameOrganizationDialog({
                 <Loader2 className="size-4 animate-spin" /> Saving…
               </>
             ) : (
-              'Save'
+              "Save"
             )}
           </Button>
         </DialogFooter>

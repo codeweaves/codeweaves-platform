@@ -32,6 +32,10 @@ import type { ChatHistoryItem, PollResponse } from "../services/api-client";
 import { requestHuman as requestHumanApi } from "../services/api-client";
 import { CONSENT_REQUIRED, applyConsentRequired } from "../services/consent";
 import {
+  AGENT_UNAVAILABLE,
+  AGENT_UNAVAILABLE_MESSAGE,
+} from "../services/api-errors";
+import {
   startHandoverPoll,
   type HandoverPollHandle,
 } from "../services/handover-poller";
@@ -277,9 +281,11 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
     }
   }, []);
 
-  const showError = useCallback((message: string) => {
+  const showError = useCallback((message: string, sticky = false) => {
     error.value = message;
     if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = null;
+    if (sticky) return;
     errorTimerRef.current = setTimeout(() => {
       error.value = null;
       errorTimerRef.current = null;
@@ -431,7 +437,13 @@ export function useChat({ agentId }: UseChatOptions): UseChatReturn {
               }, cooldownSeconds * 1000);
             }
 
-            showError(errorMessage);
+            // A switched-off agent stays off, so this line must not fade out
+            // and leave the visitor looking at a silent chat.
+            if (options?.code === AGENT_UNAVAILABLE) {
+              showError(AGENT_UNAVAILABLE_MESSAGE, true);
+            } else {
+              showError(errorMessage);
+            }
             finishStream();
           },
 

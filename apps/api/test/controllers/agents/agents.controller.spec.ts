@@ -16,6 +16,10 @@ import {
 } from "../../../src/models/agent.dto";
 import type { CurrentUserData } from "../../../src/decorators/current-user.decorator";
 import { Role, AccessScope } from "@prisma/client";
+import {
+  HUMAN_CONNECTED_LABEL_MAX_LENGTH,
+  WELCOME_MESSAGE_MAX_LENGTH,
+} from "@repo/validation";
 
 describe("AgentsController", () => {
   let controller: AgentsController;
@@ -392,6 +396,60 @@ describe("AgentsController", () => {
     const createPipe = new ZodValidationPipe(createAgentSchema);
     const updatePipe = new ZodValidationPipe(updateAgentSchema);
     const listQueryPipe = new ZodValidationPipe(agentListQuerySchema);
+
+    const fieldErrors = (body: unknown) => {
+      try {
+        updatePipe.transform(body);
+      } catch (error) {
+        return (
+          (error as BadRequestException).getResponse() as {
+            errors: Array<{ field: string; message: string }>;
+          }
+        ).errors;
+      }
+      return [];
+    };
+
+    it("keeps an empty greeting valid but names the greeting length limit", () => {
+      expect(fieldErrors({ welcomeMessage: "" })).toEqual([]);
+      expect(
+        fieldErrors({
+          welcomeMessage: "x".repeat(WELCOME_MESSAGE_MAX_LENGTH + 1),
+        }),
+      ).toEqual([
+        {
+          field: "welcomeMessage",
+          message: "Greeting message must be 500 characters or fewer",
+        },
+      ]);
+    });
+
+    it("refuses an empty connected message but keeps null as the default line", () => {
+      for (const blank of ["", "   "]) {
+        expect(
+          fieldErrors({
+            humanTakeoverEnabled: true,
+            humanConnectedLabel: blank,
+          }),
+        ).toEqual([
+          {
+            field: "humanConnectedLabel",
+            message: "Connected message cannot be empty",
+          },
+        ]);
+      }
+      expect(fieldErrors({ humanConnectedLabel: null })).toEqual([]);
+      expect(
+        fieldErrors({
+          humanConnectedLabel: "x".repeat(HUMAN_CONNECTED_LABEL_MAX_LENGTH + 1),
+        }),
+      ).toEqual([
+        {
+          field: "humanConnectedLabel",
+          message: "Connected message must be 160 characters or fewer",
+        },
+      ]);
+    });
 
     it("should reject create with missing name", () => {
       expect(() => createPipe.transform({ organizationId: orgId })).toThrow(
