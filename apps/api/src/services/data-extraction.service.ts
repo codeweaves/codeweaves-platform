@@ -350,8 +350,16 @@ export class DataExtractionService implements OnModuleInit, OnModuleDestroy {
     );
     const values: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(rawValues)) {
+      // The marker stands for a detail taken out of the business's message: it
+      // is never part of what the visitor gave.
       const plain =
-        typeof value === "string" ? piiCtx.detokenize(value) : value;
+        typeof value === "string"
+          ? piiCtx
+              .detokenize(value)
+              .replace(REMOVED_CONTACT_ANY_CASE, "")
+              .trim()
+          : value;
+      if (plain === "") continue;
       if (typeByKey.get(key) === "NAME") {
         const name = typeof plain === "string" ? personName(plain) : null;
         if (name === null) {
@@ -550,34 +558,54 @@ function valueMatcher(value: unknown): Array<(content: string) => boolean> {
 /** What stands in for a phone number or email taken out of a message. */
 const REMOVED_CONTACT = "[removed]";
 
+const REMOVED_CONTACT_ANY_CASE = /\[removed\]/gi;
+
 const EMAIL_ADDRESS =
   /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 
-/** Digits in any script, with the separators people type inside a number. */
-const PHONE_LIKE = /\+?\p{Nd}(?:[\s\-().]*\p{Nd})*/gu;
+/**
+ * Digits in any script, in groups joined the way people and models write a
+ * phone number: spaces, up to two of hyphen / any dash / slash / bracket, or a
+ * dot directly before the next digit. A line break or a sentence end ("2019.
+ * 500 clients") does not join two numbers.
+ */
+const PHONE_LIKE =
+  /\+?\p{Nd}(?:[ \t\u00A0]*(?:(?:[-\u2010-\u2015\u2212/()][ \t\u00A0]*){1,2}|\.(?=\p{Nd}))?\p{Nd})*/gu;
 
 /** Shortest phone number: a local office line. Shorter runs are amounts, years or codes. */
 const MIN_PHONE_DIGITS = 7;
 
-/** 12-12-2026, 2026.12.12: a date, not a phone number. */
-const DATE_LIKE = /^\p{Nd}{1,4}[-.]\p{Nd}{1,2}[-.]\p{Nd}{1,4}$/u;
+/**
+ * A date with a four-digit year (12-12-2026, 2026/12/18) or a clock time
+ * (10.30, 18:00). Kept as written, so "12-12-2026 to 15-12-2026" and "10.00 -
+ * 18.00" still read as a question the visitor can answer.
+ */
+const DATE_OR_TIME =
+  /(?<![\p{Nd}.:/-])(?:\p{Nd}{1,2}[-./]\p{Nd}{1,2}[-./]\p{Nd}{4}|\p{Nd}{4}[-./]\p{Nd}{1,2}[-./]\p{Nd}{1,2}|\p{Nd}{1,2}[.:]\p{Nd}{2})(?![.:/-]?\p{Nd})/gu;
 
 /**
  * A message from the business's side with every email address and every
  * phone-like number replaced. Used on the bot's and a human teammate's
- * messages before the extractor reads them, so the business's own contact
- * details, or a visitor's detail the bot read back, can only come from the
- * visitor's own message.
+ * messages before the extractor reads them, so a contact detail can only come
+ * from the visitor's own message.
  */
 export function withoutContactDetails(content: string): string {
-  return content
+  const kept: string[] = [];
+  const shielded = content
     .replace(EMAIL_ADDRESS, REMOVED_CONTACT)
+    .replace(DATE_OR_TIME, (dateOrTime) => {
+      kept.push(dateOrTime);
+      return `\uE000${kept.length - 1}\uE001`;
+    })
     .replace(PHONE_LIKE, (run) =>
-      (run.match(/\p{Nd}/gu) ?? []).length >= MIN_PHONE_DIGITS &&
-      !DATE_LIKE.test(run.trim())
+      (run.match(/\p{Nd}/gu) ?? []).length >= MIN_PHONE_DIGITS
         ? REMOVED_CONTACT
         : run,
     );
+  return shielded.replace(
+    /\uE000(\d+)\uE001/g,
+    (_m, i) => kept[Number(i)] ?? "",
+  );
 }
 
 /** Map a stored DataFieldType to the JSON primitive the extractor emits. */
