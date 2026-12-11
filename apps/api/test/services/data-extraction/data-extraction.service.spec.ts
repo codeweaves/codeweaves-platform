@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import {
   DataExtractionService,
   findLeadPageUrl,
+  withoutContactDetails,
   personName,
 } from "../../../src/services/data-extraction.service";
 import { PrismaService } from "../../../src/services/prisma.service";
@@ -321,194 +322,67 @@ describe("DataExtractionService", () => {
       });
     });
 
-    describe("the business's own contact details are not the visitor's", () => {
-      const contactFields = [
-        { key: "email", label: "Email", type: "EMAIL", description: null },
-        { key: "phone", label: "Phone", type: "PHONE", description: null },
-        { key: "city", label: "City", type: "STRING", description: null },
-      ];
-      const chat = (
+    describe("what the extractor reads from the business's side", () => {
+      const transcriptOf = async (
         messages: Array<{ role: string; content: string }>,
-        agent: Record<string, unknown> = {},
-      ) =>
-        baseSession({
-          agent: {
-            organizationId: "org-1",
-            dataFields: contactFields,
-            systemPrompt:
-              "You are the assistant of Acme. Office: 022-2345 6789.",
-            knowledge: { content: "Write to Support@Acme.com for help." },
-            ...agent,
-          },
-          messages,
-        });
-      const stored = () =>
-        mockPrisma.collectedData.upsert.mock.calls[0][0].create.data;
-      const extract = async (
-        messages: Array<{ role: string; content: string }>,
-        values: Record<string, unknown>,
-        agent?: Record<string, unknown>,
       ) => {
         mockPrisma.chatSession.findUnique.mockResolvedValue(
-          chat(messages, agent),
+          baseSession({ messages }),
         );
-        mockAi.extractFields.mockResolvedValue(values);
-        return service.extractForSession(sessionId);
+        mockAi.extractFields.mockResolvedValue({});
+        await service.extractForSession(sessionId);
+        return mockAi.extractFields.mock.calls[0][0] as string;
       };
 
-      beforeEach(() => {
-        mockPrisma.collectedData.upsert.mockResolvedValue({});
-      });
-
-      it("drops the email in the knowledge base and the phone in the prompt", async () => {
-        const outcome = await extract(
-          [
-            { role: "USER", content: "I am in Pune, how do I reach you?" },
-            {
-              role: "ASSISTANT",
-              content: "Write to support@acme.com or call 022-2345 6789.",
-            },
-          ],
+      it("keeps the bot's question and takes out its phone number and email", async () => {
+        const transcript = await transcriptOf([
+          { role: "USER", content: "how do I reach you?" },
           {
-            email: "support@acme.com",
-            phone: "+91 22 2345 6789",
-            city: "Pune",
+            role: "ASSISTANT",
+            content:
+              "Call 022-2345 6789 or write to support@acme.com. Which city are you in?",
           },
-        );
+          { role: "USER", content: "Pune" },
+        ]);
 
-        expect(outcome).toBe("captured");
-        expect(stored()).toEqual({ city: "Pune" });
-      });
-
-      it("stores nothing when the business's detail was the only value", async () => {
-        const outcome = await extract(
-          [{ role: "USER", content: "how do I reach you?" }],
-          { email: "support@acme.com" },
-        );
-
-        expect(outcome).toBe("empty");
-        expect(mockPrisma.collectedData.upsert).not.toHaveBeenCalled();
-      });
-
-      it("keeps the business's detail when the visitor wrote it as their own", async () => {
-        await extract(
-          [{ role: "USER", content: "I work there, I am SUPPORT@acme.com" }],
-          { email: "support@acme.com" },
-        );
-
-        expect(stored()).toEqual({ email: "support@acme.com" });
-      });
-
-      it.each([
-        [
-          "typed in capitals and with spaces",
-          "Rahul@Gmail.com and 98765 43210",
-          "So rahul@gmail.com and +91 9876543210, right?",
-          { email: "rahul@gmail.com", phone: "+919876543210" },
-        ],
-        [
-          "a 7-digit office number",
-          "office line 2345678",
-          "Thanks, 2345678 it is.",
-          { phone: "2345678" },
-        ],
-        [
-          "an email spelled out in words",
-          "rahul one two three at gmail dot com",
-          "Got it: rahul123@gmail.com",
-          { email: "rahul123@gmail.com" },
-        ],
-        [
-          "a number in Devanagari digits",
-          "मेरा नंबर ९८७६५४३२१० है",
-          "आपका नंबर 9876543210 है?",
-          { phone: "9876543210" },
-        ],
-        [
-          "a number in spoken words",
-          "nine eight seven six five four three two one zero",
-          "98765 43210?",
-          { phone: "9876543210" },
-        ],
-        [
-          "a +91 number the bot repeats with a leading zero",
-          "+91 98765 43210",
-          "098765 43210, noted.",
-          { phone: "09876543210" },
-        ],
-        [
-          "an email the bot corrected and the visitor confirmed",
-          "rahul@gmial.com",
-          "Did you mean rahul@gmail.com?",
-          { email: "rahul@gmail.com" },
-        ],
-      ])(
-        "keeps the visitor's own detail: %s",
-        async (_case, visitorSaid, botSaid, values) => {
-          await extract(
-            [
-              { role: "USER", content: visitorSaid },
-              { role: "ASSISTANT", content: botSaid },
-            ],
-            values,
-          );
-
-          expect(stored()).toEqual(values);
-        },
-      );
-
-      it("keeps a number a human teammate wrote, which may be a read-back", async () => {
-        await extract(
+        expect(transcript).toBe(
           [
-            { role: "USER", content: "call me on my usual number" },
-            { role: "HUMAN_AGENT", content: "Is it still 98200 12345?" },
-          ],
-          { phone: "9820012345" },
+            "[USER]: how do I reach you?",
+            "[ASSISTANT]: Call [removed] or write to [removed]. Which city are you in?",
+            "[USER]: Pune",
+          ].join("\n"),
         );
-
-        expect(stored()).toEqual({ phone: "9820012345" });
       });
 
-      it("keeps everything when the agent has no prompt and no knowledge base", async () => {
-        await extract(
-          [{ role: "USER", content: "reach me" }],
-          { email: "support@acme.com" },
-          { systemPrompt: null, knowledge: null },
-        );
+      it("leaves the visitor's own phone number and email as typed", async () => {
+        const transcript = await transcriptOf([
+          { role: "USER", content: "Rahul.Mehta@Example.com, +91 98765 43210" },
+          {
+            role: "ASSISTANT",
+            content: "So rahul.mehta@example.com and 9876543210, right?",
+          },
+        ]);
 
-        expect(stored()).toEqual({ email: "support@acme.com" });
+        expect(transcript).toContain(
+          "[USER]: Rahul.Mehta@Example.com, +91 98765 43210",
+        );
+        expect(transcript).toContain(
+          "[ASSISTANT]: So [removed] and [removed], right?",
+        );
       });
 
-      it("never applies to other field types", async () => {
-        await extract([{ role: "USER", content: "yes that one" }], {
-          city: "Acme",
-        });
+      it("takes them out of a human teammate's message too", async () => {
+        const transcript = await transcriptOf([
+          { role: "USER", content: "please call me" },
+          {
+            role: "HUMAN_AGENT",
+            content: "This is Priya, priya@acme.com, direct line 98200 12345.",
+          },
+        ]);
 
-        expect(stored()).toEqual({ city: "Acme" });
-      });
-
-      it("records the drop with the field key, never the value", async () => {
-        const internalLog = (
-          service as unknown as { internalLog: InternalEventLogger }
-        ).internalLog;
-
-        await extract([{ role: "USER", content: "how do I reach you?" }], {
-          email: "support@acme.com",
-        });
-
-        expect(internalLog.logCompleted).toHaveBeenCalledWith(
-          "DATA_FIELD_VALUE_REJECTED",
-          expect.objectContaining({
-            metadata: {
-              field: "email",
-              type: "EMAIL",
-              reason: "business_contact",
-            },
-          }),
+        expect(transcript).toContain(
+          "[ASSISTANT]: This is Priya, [removed], direct line [removed].",
         );
-        expect(
-          JSON.stringify(jest.mocked(internalLog.logCompleted).mock.calls),
-        ).not.toContain("acme");
       });
     });
 
@@ -699,7 +573,7 @@ describe("DataExtractionService", () => {
       expect(transcript).toContain("[USER]: hi my email is me@self.com");
       // A human teammate is the business's side — never tagged [USER].
       expect(transcript).toContain(
-        "[ASSISTANT]: this is Dhruv, ping me at dhruv@biz.com",
+        "[ASSISTANT]: this is Dhruv, ping me at [removed]",
       );
       // SYSTEM event lines never reach the LLM.
       expect(transcript).not.toContain("took over");
@@ -928,6 +802,63 @@ describe("findLeadPageUrl (ADR-0020)", () => {
     expect(
       findLeadPageUrl([user("a@b.com", null)], { email: "a@b.com" }),
     ).toBeNull();
+  });
+});
+
+describe("withoutContactDetails", () => {
+  it.each([
+    [
+      "a plain email",
+      "write to support@acme.com today",
+      "write to [removed] today",
+    ],
+    [
+      "an email in capitals with dots and a plus",
+      "Mail Sales.Team+in@Acme.Co.In.",
+      "Mail [removed].",
+    ],
+    ["a mobile number", "call 9876543210", "call [removed]"],
+    [
+      "a number with +91 and spaces",
+      "call +91 98765 43210 now",
+      "call [removed] now",
+    ],
+    [
+      "a landline with dashes and brackets",
+      "office (022) 2345-6789",
+      "office ([removed]",
+    ],
+    ["a 7-digit office line", "line 2345678", "line [removed]"],
+    ["a toll-free number", "1800 123 4567", "[removed]"],
+    [
+      "a number in Devanagari digits",
+      "नंबर ९८७६५४३२१० है",
+      "नंबर [removed] है",
+    ],
+    [
+      "two contacts in one message",
+      "a@b.com or 9876543210",
+      "[removed] or [removed]",
+    ],
+  ])("takes out %s", (_case, message, expected) => {
+    expect(withoutContactDetails(message)).toBe(expected);
+  });
+
+  it.each([
+    ["a year", "Founded in 2019."],
+    ["a price", "It costs ₹4,999 a month."],
+    ["a six-digit amount", "Is 500000 your budget?"],
+    ["a pin code", "Our office is in Mumbai 400001."],
+    ["a date with dashes", "Shall I book 12-12-2026?"],
+    ["a date, year first", "Delivery on 2026.12.18."],
+    ["a time and a count", "Open 10:30 to 18:00, 24 x 7 support, 3 plans."],
+    ["a PII token", "Your account [BANK_ACCOUNT_1] is noted."],
+    [
+      "a question with no contact detail",
+      "May I have your name and phone number?",
+    ],
+  ])("keeps %s", (_case, message) => {
+    expect(withoutContactDetails(message)).toBe(message);
   });
 });
 
