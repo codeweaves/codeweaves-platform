@@ -82,3 +82,11 @@ The editor config route loads the knowledge base only when the caller holds `Age
 ## CSV export and phone numbers
 
 **Rule.** A cell that starts with `=`, `+`, `-`, `@`, tab or CR gets a leading single quote, so a spreadsheet shows it as text. The one exception is a plain phone number: `+` followed only by digits and spaces. It cannot call a function or reference a cell. A number with hyphens or parentheses keeps the quote, because a spreadsheet would compute it.
+
+## Lead capture: the business's own contact details
+
+**Rule.** A captured Phone or Email value is dropped when it is written in the agent's system prompt or knowledge base and the visitor never wrote it. The extraction prompt already forbids taking the business's details; this is the check in code behind it (`isBusinessContact` in `apps/api/src/services/data-extraction.service.ts`).
+
+**Why not compare with the bot's replies.** The bot and human teammates read a visitor's details back to them ("So 98765 43210?"). A rule based on replies dropped real visitor values written in another form: Devanagari digits, spoken numbers, `+91` against a leading `0`, an email spelled in words. The prompt and knowledge base never hold a visitor's value, so they are a safe source.
+
+**Limits.** A value a visitor really gave is never dropped unless it equals the business's own detail and the visitor did not write it. A number a human teammate types during a handover is not covered by this check. No format or length rule is applied: values are saved as the visitor gave them. The drop is logged as `DATA_FIELD_VALUE_REJECTED` with the field key and never the value.
