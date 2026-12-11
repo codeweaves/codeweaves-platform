@@ -270,6 +270,9 @@ model UserInvitation {
   createdAt         DateTime         @default(now())
   invitedBy         String?
   clerkInvitationId String?
+  /// The Clerk sign-up link, encrypted. The email's short link forwards to it
+  /// (ADR-0026). Cleared when the invitation is accepted.
+  clerkTicketUrl    String?
 
   @@unique([email, status, organizationId])
   @@index([email])

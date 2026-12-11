@@ -76,7 +76,8 @@ The editor config route loads the knowledge base only when the caller holds `Age
 - `toInvitationView` in `invitations.service.ts` removes both from every response (create, list, read, resend, cancel) and from every audit row.
 - Resending an invitation issues a new token, so an older email stops working.
 - `GET /invitations/check/:token` is public and rate limited. It returns only whether the link is live, and if not, why. It never returns the email, organization or roles.
-- `maskSessionInUrl` cuts the token to its first 8 characters in access logs, error logs and Sentry for the `check` and `validate` routes.
+- `maskSessionInUrl` cuts the token to its first 8 characters in access logs, error logs and Sentry for the `check`, `validate` and `open` routes.
+- The invitation email carries a short link, `/invite/<token>`, which `GET /invitations/open/:token` forwards to Clerk's sign-up link (ADR-0026). Clerk's link is also a bearer secret: it is stored encrypted in `clerkTicketUrl`, never returned or audited, and cleared when the invitation is accepted.
 
 ## CSV export and phone numbers
 

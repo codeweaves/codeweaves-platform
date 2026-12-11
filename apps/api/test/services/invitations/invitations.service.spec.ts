@@ -8,6 +8,7 @@ import { EmailService } from "../../../src/services/email.service";
 import { EmailTemplateService } from "../../../src/services/email-template.service";
 import { ClerkManagementService } from "../../../src/services/clerk-management.service";
 import { InvitationLoggerService } from "../../../src/common/logger/invitation.logger";
+import { CryptoService } from "../../../src/common/crypto/crypto.service";
 import { InvitationStatus, Prisma, Role } from "@prisma/client";
 
 describe("InvitationsService", () => {
@@ -48,6 +49,8 @@ describe("InvitationsService", () => {
       return config[key] ?? defaultValue;
     },
   };
+
+  const mockCrypto = { encrypt: jest.fn(), decrypt: jest.fn() };
 
   const mockClerkManagement = {
     createInvitation: jest.fn(),
@@ -112,6 +115,7 @@ describe("InvitationsService", () => {
         { provide: EmailTemplateService, useValue: mockEmailTemplates },
         { provide: ConfigService, useValue: mockConfigService },
         { provide: ClerkManagementService, useValue: mockClerkManagement },
+        { provide: CryptoService, useValue: mockCrypto },
         {
           provide: InvitationLoggerService,
           useValue: {
@@ -142,6 +146,8 @@ describe("InvitationsService", () => {
       url: "https://accounts.klivo.app/accept?__clerk_ticket=abc123",
     });
     mockClerkManagement.revokeInvitation.mockResolvedValue(undefined);
+    mockCrypto.encrypt.mockImplementation((plain: string) => `enc(${plain})`);
+    mockCrypto.decrypt.mockImplementation((enc: string) => enc.slice(4, -1));
 
     // Default prisma update mock (for clerkInvitationId updates)
     mockPrisma.userInvitation.update.mockImplementation(
@@ -329,7 +335,11 @@ describe("InvitationsService", () => {
       // Should store the Clerk invitation id on the invitation row
       expect(mockPrisma.userInvitation.update).toHaveBeenCalledWith({
         where: { id: mockInvitation.id },
-        data: { clerkInvitationId: "clerk_inv_new" },
+        data: {
+          clerkInvitationId: "clerk_inv_new",
+          clerkTicketUrl:
+            "enc(https://accounts.klivo.app/accept?__clerk_ticket=abc123)",
+        },
       });
     });
 
@@ -852,6 +862,77 @@ describe("InvitationsService", () => {
           redirectUrl: `http://localhost:3000/sign-up?invitation=${data.token}`,
         }),
       );
+    });
+  });
+
+  describe("short link", () => {
+    const clerkUrl = "https://accounts.klivo.app/accept?__clerk_ticket=abc123";
+    const signUpPage = "http://localhost:3000/sign-up?invitation=token-uuid-1";
+    const live = {
+      status: InvitationStatus.PENDING,
+      expiresAt: mockInvitation.expiresAt,
+    };
+
+    it("stores the Clerk link encrypted and emails the short link instead", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValue(mockInvitation);
+      mockEmailTemplates.render.mockResolvedValue({
+        subject: "s",
+        html: "h",
+        text: "t",
+      });
+
+      await service.resend("inv-uuid-1");
+
+      const saved = mockPrisma.userInvitation.update.mock.calls
+        .map(([args]) => args.data)
+        .find((data) => "clerkTicketUrl" in data);
+      expect(saved.clerkTicketUrl).toBe(`enc(${clerkUrl})`);
+      const [, variables] = mockEmailTemplates.render.mock.calls[0];
+      expect(variables.actionUrl).toMatch(
+        /^http:\/\/localhost:3000\/invite\/[0-9a-f-]{36}$/,
+      );
+      expect(JSON.stringify(variables)).not.toContain("__clerk_ticket");
+    });
+
+    it("never returns the stored Clerk link in a response", async () => {
+      mockPrisma.userInvitation.findUnique.mockResolvedValue({
+        ...mockInvitation,
+        clerkTicketUrl: `enc(${clerkUrl})`,
+      });
+
+      expect(await service.findById("inv-uuid-1")).not.toHaveProperty(
+        "clerkTicketUrl",
+      );
+    });
+
+    it("forwards a live link to Clerk", async () => {
+      mockPrisma.userInvitation.findUnique
+        .mockResolvedValueOnce(live)
+        .mockResolvedValueOnce({ clerkTicketUrl: `enc(${clerkUrl})` });
+
+      await expect(service.open("token-uuid-1")).resolves.toBe(clerkUrl);
+    });
+
+    it("sends a revoked, expired, used or unknown link to the sign-up page", async () => {
+      const dead = [
+        null,
+        { ...live, status: InvitationStatus.REVOKED },
+        { ...live, status: InvitationStatus.ACCEPTED },
+        { ...live, expiresAt: new Date(Date.now() - 1000) },
+      ];
+      for (const state of dead) {
+        mockPrisma.userInvitation.findUnique.mockResolvedValueOnce(state);
+        await expect(service.open("token-uuid-1")).resolves.toBe(signUpPage);
+      }
+      expect(mockCrypto.decrypt).not.toHaveBeenCalled();
+    });
+
+    it("sends a live link with no stored Clerk link to the sign-up page", async () => {
+      mockPrisma.userInvitation.findUnique
+        .mockResolvedValueOnce(live)
+        .mockResolvedValueOnce({ clerkTicketUrl: null });
+
+      await expect(service.open("token-uuid-1")).resolves.toBe(signUpPage);
     });
   });
 

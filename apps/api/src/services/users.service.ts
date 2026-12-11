@@ -2,15 +2,24 @@ import {
   Injectable,
   NotFoundException,
   UnauthorizedException,
-} from '@nestjs/common';
-import { PrismaService } from './prisma.service';
-import { User, Role, AccessScope, InvitationStatus, Prisma } from '@prisma/client';
-import type { UpdateUserProfileDto, UserProfileResponse } from '../models/user.dto';
-import { buildTenantFilter, TenantFilterUser } from '../utils/tenant-filter';
-import { UserLoggerService } from '../common/logger/user.logger';
-import { AppLogger } from '../common/logger/app-logger';
-import { ClerkManagementService } from './clerk-management.service';
-import { PermissionCatalogService } from '../common/rbac/permission-catalog.service';
+} from "@nestjs/common";
+import { PrismaService } from "./prisma.service";
+import {
+  User,
+  Role,
+  AccessScope,
+  InvitationStatus,
+  Prisma,
+} from "@prisma/client";
+import type {
+  UpdateUserProfileDto,
+  UserProfileResponse,
+} from "../models/user.dto";
+import { buildTenantFilter, TenantFilterUser } from "../utils/tenant-filter";
+import { UserLoggerService } from "../common/logger/user.logger";
+import { AppLogger } from "../common/logger/app-logger";
+import { ClerkManagementService } from "./clerk-management.service";
+import { PermissionCatalogService } from "../common/rbac/permission-catalog.service";
 
 /**
  * Starting access scope + role set for a newly provisioned account, derived from
@@ -26,20 +35,23 @@ function startingRolesFor(role: Role): {
 } {
   switch (role) {
     case Role.SUPER_ADMIN:
-      return { accessScope: AccessScope.PLATFORM, roleKeys: ['platform.super_admin'] };
+      return {
+        accessScope: AccessScope.PLATFORM,
+        roleKeys: ["platform.super_admin"],
+      };
     case Role.ADMIN:
       return {
         accessScope: AccessScope.PLATFORM,
         roleKeys: [
-          'platform.support',
-          'platform.ops',
-          'platform.privacy',
-          'platform.agent_admin',
+          "platform.support",
+          "platform.ops",
+          "platform.privacy",
+          "platform.agent_admin",
         ],
       };
     case Role.CLIENT:
     default:
-      return { accessScope: AccessScope.ORG, roleKeys: ['org.owner'] };
+      return { accessScope: AccessScope.ORG, roleKeys: ["org.owner"] };
   }
 }
 
@@ -117,7 +129,7 @@ export class UsersService {
     });
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException("User not found");
     }
 
     return this.toProfileResponse(user);
@@ -138,17 +150,22 @@ export class UsersService {
         ...USER_WITH_ORG_SELECT,
       });
 
-      await this.userLogger.logUserProfileUpdated(userId, { response: user, request: dto });
-      this.log.info('updateProfile', 'user profile updated', { userId });
+      await this.userLogger.logUserProfileUpdated(userId, {
+        response: user,
+        request: dto,
+      });
+      this.log.info("updateProfile", "user profile updated", { userId });
       return this.toProfileResponse(user);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2025'
+        error.code === "P2025"
       ) {
-        throw new NotFoundException('User not found');
+        throw new NotFoundException("User not found");
       }
-      this.log.error('updateProfile', 'user profile update failed', error, { userId });
+      this.log.error("updateProfile", "user profile update failed", error, {
+        userId,
+      });
       throw error;
     }
   }
@@ -156,7 +173,7 @@ export class UsersService {
   async findByOrganization(organizationId: string): Promise<User[]> {
     return this.prisma.user.findMany({
       where: { organizationId, deletedAt: null },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
     });
   }
 
@@ -164,7 +181,7 @@ export class UsersService {
     const tenantFilter = buildTenantFilter(user);
     return this.prisma.user.findMany({
       where: { ...tenantFilter },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
     });
   }
 
@@ -184,7 +201,7 @@ export class UsersService {
 
     if (existingUser) {
       if (existingUser.deletedAt) {
-        throw new UnauthorizedException('Account has been deactivated');
+        throw new UnauthorizedException("Account has been deactivated");
       }
       return existingUser;
     }
@@ -227,7 +244,7 @@ export class UsersService {
     // Strip angle brackets entirely — a display name never needs them, and
     // removing every `<`/`>` (rather than tag-shaped substrings) can't be
     // bypassed by nested/overlapping constructs like `<scr<script>ipt>`.
-    return name.replace(/[<>]/g, '').trim();
+    return name.replace(/[<>]/g, "").trim();
   }
 
   private async createFromInvitation(jwtUser: {
@@ -246,7 +263,7 @@ export class UsersService {
 
     if (!invitation) {
       throw new UnauthorizedException(
-        'No valid invitation found. Please contact your administrator.',
+        "No valid invitation found. Please contact your administrator.",
       );
     }
 
@@ -264,23 +281,23 @@ export class UsersService {
       );
     } catch (error) {
       this.log.error(
-        'createFromInvitation',
-        'Clerk email-verification check failed; refusing to provision',
+        "createFromInvitation",
+        "Clerk email-verification check failed; refusing to provision",
         error,
         { clerkId: jwtUser.clerkId },
       );
       throw new UnauthorizedException(
-        'Could not verify your email right now. Please try again.',
+        "Could not verify your email right now. Please try again.",
       );
     }
     if (!emailVerified) {
       this.log.warn(
-        'createFromInvitation',
-        'invitation acceptance blocked: email not verified for this account',
+        "createFromInvitation",
+        "invitation acceptance blocked: email not verified for this account",
         { clerkId: jwtUser.clerkId, invitationId: invitation.id },
       );
       throw new UnauthorizedException(
-        'Your email must be verified before accepting an invitation.',
+        "Your email must be verified before accepting an invitation.",
       );
     }
 
@@ -293,7 +310,7 @@ export class UsersService {
         const { accessScope, roleKeys } =
           invitedRoleKeys.length > 0
             ? {
-                accessScope: invitedRoleKeys.every((k) => k.startsWith('org.'))
+                accessScope: invitedRoleKeys.every((k) => k.startsWith("org."))
                   ? AccessScope.ORG
                   : AccessScope.PLATFORM,
                 roleKeys: invitedRoleKeys,
@@ -314,26 +331,31 @@ export class UsersService {
                 roleKey,
                 // Platform grants are not tied to an org; org grants are.
                 organizationId:
-                  accessScope === AccessScope.ORG ? invitation.organizationId : null,
+                  accessScope === AccessScope.ORG
+                    ? invitation.organizationId
+                    : null,
               })),
             },
           },
           include: {
             organization: true,
-            roleAssignments: { where: { deletedAt: null }, select: { roleKey: true } },
+            roleAssignments: {
+              where: { deletedAt: null },
+              select: { roleKey: true },
+            },
           },
         });
 
         await tx.userInvitation.update({
           where: { id: invitation.id },
-          data: { status: InvitationStatus.ACCEPTED },
+          data: { status: InvitationStatus.ACCEPTED, clerkTicketUrl: null },
         });
 
         await this.userLogger.logUserCreatedFromInvitation(newUser.id, {
           response: newUser,
           invitationId: invitation.id,
         });
-        this.log.info('createFromInvitation', 'user created from invitation', {
+        this.log.info("createFromInvitation", "user created from invitation", {
           userId: newUser.id,
           invitationId: invitation.id,
         });
@@ -343,7 +365,7 @@ export class UsersService {
       // Handle race condition: concurrent first-login requests for same user
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
+        error.code === "P2002"
       ) {
         const raceUser = await this.prisma.user.findUnique({
           where: { clerkId: jwtUser.clerkId },
@@ -351,19 +373,31 @@ export class UsersService {
           // the role set, and UserSyncGuard needs it on every return path.
           include: {
             organization: true,
-            roleAssignments: { where: { deletedAt: null }, select: { roleKey: true } },
+            roleAssignments: {
+              where: { deletedAt: null },
+              select: { roleKey: true },
+            },
           },
         });
         if (raceUser) {
-          this.log.warn('createFromInvitation', 'concurrent first-login race resolved', {
-            userId: raceUser.id,
-          });
+          this.log.warn(
+            "createFromInvitation",
+            "concurrent first-login race resolved",
+            {
+              userId: raceUser.id,
+            },
+          );
           return raceUser;
         }
       }
-      this.log.error('createFromInvitation', 'user creation from invitation failed', error, {
-        invitationId: invitation.id,
-      });
+      this.log.error(
+        "createFromInvitation",
+        "user creation from invitation failed",
+        error,
+        {
+          invitationId: invitation.id,
+        },
+      );
       throw error;
     }
   }
