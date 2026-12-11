@@ -160,7 +160,9 @@ export class PurgeService {
               where: { chatSessionId: { in: dbIds } },
               select: { chatSessionId: true, data: true, extractedAt: true },
             }),
-            countMessagesBySession(this.prisma, dbIds),
+            countMessagesBySession(this.prisma, dbIds, {
+              includeEventLines: true,
+            }),
             this.prisma.chatTrace.count({
               where: { sessionId: { in: anySessionId } },
             }),

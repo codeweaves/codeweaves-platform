@@ -312,6 +312,25 @@ describe("HandoverService", () => {
       );
     });
 
+    it("flips the state at once but holds the transcript line until the visitor message is saved", async () => {
+      mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 1 });
+      let visitorMessageSaved!: () => void;
+      const transcriptLineAfter = new Promise<void>((resolve) => {
+        visitorMessageSaved = resolve;
+      });
+
+      const raised = service.raiseRequested(ctx, "USER_REQUESTED", {
+        transcriptLineAfter,
+      });
+      await new Promise((r) => setImmediate(r));
+      expect(mockPrisma.chatSession.updateMany).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.chatMessage.create).not.toHaveBeenCalled();
+
+      visitorMessageSaved();
+      await raised;
+      expect(mockPrisma.chatMessage.create).toHaveBeenCalledTimes(1);
+    });
+
     it("clears the prior cycle stamps so a re-escalation starts clean", async () => {
       mockPrisma.chatSession.updateMany.mockResolvedValue({ count: 1 });
 
@@ -628,7 +647,10 @@ describe("HandoverService", () => {
 
       expect(mockPrisma.chatMessage.groupBy).toHaveBeenCalledWith({
         by: ["chatSessionId"],
-        where: { chatSessionId: { in: ["s1", "s2"] } },
+        where: {
+          chatSessionId: { in: ["s1", "s2"] },
+          role: { not: "SYSTEM" },
+        },
         _count: { _all: true },
       });
       expect(items.map((i) => i.messageCount)).toEqual([4, 0]);
