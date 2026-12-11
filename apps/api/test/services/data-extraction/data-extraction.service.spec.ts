@@ -371,6 +371,21 @@ describe("DataExtractionService", () => {
         );
       });
 
+      it("never stores the marker that stands for a removed detail", async () => {
+        mockPrisma.chatSession.findUnique.mockResolvedValue(baseSession());
+        mockAi.extractFields.mockResolvedValue({
+          email: "[Removed]",
+          age: 31,
+        });
+        mockPrisma.collectedData.upsert.mockResolvedValue({});
+
+        await service.extractForSession(sessionId);
+
+        expect(
+          mockPrisma.collectedData.upsert.mock.calls[0][0].create.data,
+        ).toEqual({ age: 31 });
+      });
+
       it("takes them out of a human teammate's message too", async () => {
         const transcript = await transcriptOf([
           { role: "USER", content: "please call me" },
@@ -859,6 +874,59 @@ describe("withoutContactDetails", () => {
     ],
   ])("keeps %s", (_case, message) => {
     expect(withoutContactDetails(message)).toBe(message);
+  });
+
+  it.each([
+    [
+      "a number written with non-breaking hyphens",
+      "call +91‑22‑4000‑1234",
+      "call [removed]",
+    ],
+    [
+      "a number written with en dashes and spaces",
+      "call 022 – 4000 – 1234",
+      "call [removed]",
+    ],
+    ["a number split by a slash", "98765/43210", "[removed]"],
+    ["an 8-digit number in two groups", "dial 4000 1234", "dial [removed]"],
+    [
+      "a number in brackets with a country code",
+      "(+91) 22 4000 1234",
+      "([removed]",
+    ],
+    ["a number written with dots", "98765.43210", "[removed]"],
+    [
+      "a mailto link",
+      "[mail us](mailto:help@acme.com)",
+      "[mail us](mailto:[removed])",
+    ],
+  ])("takes out %s", (_case, message, expected) => {
+    expect(withoutContactDetails(message)).toBe(expected);
+  });
+
+  it.each([
+    [
+      "a date at the end of a sentence",
+      "Booked for 12-12-2026. 2 guests, right?",
+    ],
+    [
+      "a year at the end of a sentence",
+      "Founded in 2019. 500 clients trust us.",
+    ],
+    ["a pin code before a numbered line", "Pin 411001\n2. Next step"],
+    ["a date range", "From 12-12-2026 - 15-12-2026?"],
+    ["a date with slashes", "Is 18/12/2026 fine?"],
+    ["opening hours with dots", "Open 10.00 - 18.00 daily."],
+    ["opening hours with colons", "Open 10:30 - 18:00."],
+    ["a lakh amount with commas", "Is 5,00,000 your budget?"],
+  ])("keeps %s", (_case, message) => {
+    expect(withoutContactDetails(message)).toBe(message);
+  });
+
+  it("removes a phone number that follows a date", () => {
+    expect(withoutContactDetails("On 12-12-2026 call 98765 43210.")).toBe(
+      "On 12-12-2026 call [removed].",
+    );
   });
 });
 
