@@ -17,6 +17,7 @@ import type { CleanPageUrl } from "@repo/validation";
 import { PrismaService } from "./prisma.service";
 import { RealtimeService } from "./realtime.service";
 import { NotificationService } from "./notification.service";
+import { DataExtractionService } from "./data-extraction.service";
 import { PiiDetectionService } from "../modules/pii/pii-detection.service";
 import { PiiTokenizerService } from "../modules/pii/pii-tokenizer.service";
 import { WhatsappOutboundService } from "../modules/whatsapp/whatsapp-outbound.service";
@@ -71,6 +72,7 @@ export class HandoverService {
     private readonly events: InternalEventLogger,
     private readonly tracer: TracerService,
     private readonly notifications: NotificationService,
+    private readonly dataExtraction: DataExtractionService,
   ) {}
 
   /**
@@ -391,6 +393,7 @@ export class HandoverService {
         data: { lastMessageAt: msg.createdAt },
       });
       await this.realtime.emitMessage(ctx);
+      void this.dataExtraction.scheduleExtraction(ctx.sessionDbId);
     } catch (err) {
       this.log.warn("onVisitorMessageWhilePaused", "failed (fail-open)", {
         sessionId: ctx.sessionDbId,

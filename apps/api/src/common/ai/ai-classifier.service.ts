@@ -309,7 +309,7 @@ export class AiClassifierService {
 
     const system = [
       "You extract structured details that an END-USER gave about THEMSELVES in a chat.",
-      "The transcript is labelled by speaker: [USER] is the person whose data we want; [ASSISTANT] is the business's side — its bot OR a human teammate who took the chat over. Use [ASSISTANT] turns only as CONTEXT to understand the conversation — NEVER extract a value from them.",
+      "The transcript is labelled by speaker: [USER] is the person whose data we want; [ASSISTANT] is the business's side — its bot OR a human teammate who took the chat over. Use [ASSISTANT] turns only as CONTEXT to understand the conversation — NEVER extract a value from them. Phone numbers and emails in [ASSISTANT] turns are replaced by [removed]; never return [removed] as a value.",
       'HARD RULE: a value that appears only in an [ASSISTANT] turn is the BUSINESS\'s, never the user\'s. Contact details the bot or teammate shares — e.g. "contact us at support@acme.com", "reach our team at +1 555-0100", "this is Sam, my email is sam@acme.com" — must NOT be extracted; return null for that field.',
       'Read the MEANING of each sentence. Only extract a value when the user is giving it as their OWN — usually phrased like "my email is…", "I\'m…", "my number is…", "my customer id is…".',
       'Do NOT extract a value the user is referring to as the business\'s or someone else\'s — e.g. "your email is…?", "is this your number?", "I saw it on your website". Those are not the user\'s data.',
@@ -328,7 +328,8 @@ export class AiClassifierService {
         .join("\n"),
       "",
       "Transcript:",
-      truncate(transcript, 8000),
+      // The caller caps the length: a lead detail is often in the first message.
+      transcript,
     ].join("\n");
 
     const parsed = await this.chatJson<Record<string, unknown>>(
