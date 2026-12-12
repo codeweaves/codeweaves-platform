@@ -1,5 +1,6 @@
-import * as fs from 'fs';
-import * as path from 'path';
+import * as fs from "fs";
+import * as path from "path";
+import * as fc from "fast-check";
 
 /**
  * Jest setup file - runs before each test file.
@@ -7,9 +8,9 @@ import * as path from 'path';
  */
 
 // Load database connection info for worker processes
-const connectionFile = path.join(__dirname, '.db-connection.json');
+const connectionFile = path.join(__dirname, ".db-connection.json");
 if (fs.existsSync(connectionFile)) {
-  const connectionInfo = JSON.parse(fs.readFileSync(connectionFile, 'utf-8'));
+  const connectionInfo = JSON.parse(fs.readFileSync(connectionFile, "utf-8"));
   process.env.DATABASE_HOST = connectionInfo.host;
   process.env.DATABASE_PORT = connectionInfo.port.toString();
   process.env.DATABASE_NAME = connectionInfo.database;
@@ -18,8 +19,18 @@ if (fs.existsSync(connectionFile)) {
   process.env.DATABASE_URL = connectionInfo.connectionUri;
 }
 
+// Property tests (test/properties) use one fixed seed so a run is repeatable
+// and CI cannot fail on a seed nobody can reproduce. To search for new
+// counterexamples, run with another seed: FC_SEED=12345 bun run test
+fc.configureGlobal({ seed: Number(process.env.FC_SEED ?? 20261212) });
+
 // Set test environment
-process.env.NODE_ENV = 'test';
+process.env.NODE_ENV = "test";
+
+// Analytics results are reused for a few seconds in production. Specs call the
+// same method with different mocked rows, so reuse is off unless a spec turns
+// it on (see test/utils/analytics-cache.spec.ts).
+process.env.ANALYTICS_CACHE_TTL_MS = "0";
 
 // Increase timeout for database operations
 jest.setTimeout(30000);
