@@ -14,6 +14,7 @@ import {
   isValidIanaTimezone,
 } from "../utils/date-range";
 import { isOrgScoped } from "../utils/tenant-filter";
+import { CachedAnalytics } from "../utils/analytics-cache";
 
 /**
  * Outliers are detected DYNAMICALLY per metric using Tukey's interquartile
@@ -403,6 +404,7 @@ export class AnalyticsService {
   // Public API Methods
   // ==========================================
 
+  @CachedAnalytics("getSummary")
   async getSummary(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     this.log.debug("getSummary", "computing analytics summary", {
@@ -622,6 +624,7 @@ export class AnalyticsService {
    * for each headline number (like getSummary). Read from the append-only
    * handover_events log; all aggregation runs in SQL.
    */
+  @CachedAnalytics("getHandoverMetrics")
   async getHandoverMetrics(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     const { startUtc, endUtc, prevStartUtc, prevEndUtc } =
@@ -724,6 +727,7 @@ export class AnalyticsService {
    * previous period. Count only — never returns lead contents (PII). Aggregated
    * in SQL, scoped by agent + the shared channel filter.
    */
+  @CachedAnalytics("getLeadsCaptured")
   async getLeadsCaptured(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     const { startUtc, endUtc, prevStartUtc, prevEndUtc } =
@@ -744,6 +748,7 @@ export class AnalyticsService {
     };
   }
 
+  @CachedAnalytics("getConversationsChart")
   async getConversationsChart(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     const { startUtc, endUtc, timezone } = this.resolveRange(query);
@@ -791,6 +796,7 @@ export class AnalyticsService {
    * is busiest?" — complements the hour heatmap. Always returns all 7 days so
    * the chart has a stable shape; missing days come back as 0.
    */
+  @CachedAnalytics("getConversationsByWeekday")
   async getConversationsByWeekday(
     query: AnalyticsQuery,
     user: CurrentUserData,
@@ -825,6 +831,7 @@ export class AnalyticsService {
     };
   }
 
+  @CachedAnalytics("getResponseTimeDistribution")
   async getResponseTimeDistribution(
     query: AnalyticsQuery,
     user: CurrentUserData,
@@ -948,6 +955,7 @@ export class AnalyticsService {
     };
   }
 
+  @CachedAnalytics("getMessageVolumeHeatmap")
   async getMessageVolumeHeatmap(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     const { startUtc, endUtc, timezone } = this.resolveRange(query);
@@ -988,6 +996,7 @@ export class AnalyticsService {
     };
   }
 
+  @CachedAnalytics("getAgentMetrics")
   async getAgentMetrics(query: AgentAnalyticsQuery, user: CurrentUserData) {
     const {
       page = 1,
@@ -1149,6 +1158,7 @@ export class AnalyticsService {
    * separately so the UI can be honest about coverage rather than skewing
    * the breakdown.
    */
+  @CachedAnalytics("getConversationCategories")
   async getConversationCategories(
     query: AnalyticsQuery,
     user: CurrentUserData,
@@ -1202,6 +1212,7 @@ export class AnalyticsService {
    * voice) — distinct from `getLanguageDistribution`, which reads the
    * per-message voice STT language and only counts voice turns.
    */
+  @CachedAnalytics("getConversationLanguages")
   async getConversationLanguages(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     const { startUtc, endUtc } = this.resolveRange(query);
@@ -1241,6 +1252,7 @@ export class AnalyticsService {
    * When the caller has narrowed `sources`, only those channels appear —
    * consistent with every other endpoint's source filter.
    */
+  @CachedAnalytics("getConversationChannels")
   async getConversationChannels(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     const { startUtc, endUtc } = this.resolveRange(query);
@@ -1278,6 +1290,7 @@ export class AnalyticsService {
   // Voice Analytics Methods (Story 10-14)
   // ==========================================
 
+  @CachedAnalytics("getVoiceSummary")
   async getVoiceSummary(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     const { startUtc, endUtc, prevStartUtc, prevEndUtc } =
@@ -1388,6 +1401,7 @@ export class AnalyticsService {
     };
   }
 
+  @CachedAnalytics("getLanguageDistribution")
   async getLanguageDistribution(query: AnalyticsQuery, user: CurrentUserData) {
     const agentIds = await this.getAgentIds(query, user);
     const { startUtc, endUtc } = this.resolveRange(query);
@@ -1426,6 +1440,7 @@ export class AnalyticsService {
     };
   }
 
+  @CachedAnalytics("getVoiceLatencyByProvider")
   async getVoiceLatencyByProvider(
     query: AnalyticsQuery,
     user: CurrentUserData,

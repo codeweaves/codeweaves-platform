@@ -5,6 +5,7 @@
   "globalEnv": [
     "DATABASE_URL",
     "DATABASE_POOL_MAX",
+    "ANALYTICS_CACHE_TTL_MS",
     "DIRECT_URL",
     "AUTH0_DOMAIN",
     "AUTH0_AUDIENCE",
